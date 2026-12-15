@@ -1,0 +1,3013 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Git 工作台</title>
+<style>
+:root{color-scheme:dark;--bg:#111517;--panel:#172023;--panel2:#1e282c;--hover:#223035;--line:#28343a;--line2:#3a4a50;--text:#dce6e4;--muted:#8a9e9a;--accent:#7fd1b5;--ink:#0f241d;--warn:#f0bc81;--red:#ef8f8f;--green:#8fd39a;--blue:#8db8ef;--amber:#e6c372;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+*{box-sizing:border-box}
+body{margin:0;padding:10px 12px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:6px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line);flex:none}
+h1{font-size:14px;font-weight:650;margin:0}
+h2{font-size:12px;font-weight:600;color:var(--muted);margin:0}
+header .spacer{flex:1}
+button,select,textarea,input{font:inherit;color:inherit}
+button,select{font-size:12px;line-height:1.3;border:1px solid var(--line2);background:var(--panel2);border-radius:6px;padding:4px 9px}
+button{cursor:pointer;transition:background .12s,border-color .12s}
+button:hover:not(:disabled){background:var(--hover);border-color:#4c5f66}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:600}
+.primary:hover:not(:disabled){background:#97dcc5;border-color:#97dcc5}
+.mini{font-size:11px;padding:2px 7px;border-radius:5px}
+.icon{font-size:12px;line-height:1;padding:2px 6px;border-radius:5px;min-width:22px}
+.icon.discard:hover:not(:disabled){color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,transparent)}
+.icon.discard.armed{color:var(--red);border-color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent);white-space:nowrap}
+:focus-visible{outline:2px solid #7fd1b580;outline-offset:1px}
+input[type=search],textarea{width:100%;background:#12191c;border:1px solid var(--line2);border-radius:6px}
+input[type=search]{font-size:12px;padding:5px 8px;margin:6px 0}
+textarea{display:block;font-size:12.5px;padding:6px 8px;margin:0 0 6px;resize:vertical}
+/* The commit message box starts one line tall and grows with its content (up to ~10 lines). */
+#message{height:auto;min-height:0;line-height:1.45;max-height:calc(1.45em * 10 + 14px);overflow-y:auto;resize:none}
+small,.muted{color:var(--muted)}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#2e3b40;border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+
+
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0;min-height:0;display:flex;flex-direction:column}
+.head{display:flex;align-items:center;gap:6px;margin-bottom:6px;min-height:22px;flex:none}
+.head .push{margin-left:auto}
+.count{font:11px var(--mono);color:var(--muted);background:var(--panel2);border-radius:9px;padding:0 6px}
+.count:empty{display:none}
+.scroll{overflow:auto;min-height:0}
+
+#project-scope{font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+#repo-list{flex:1;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:6px;margin:0;padding:2px 0}
+/* Each repository is one card: name line on top, its buttons inside the same card.
+   The whole card highlights on hover and when selected, so the buttons read as part of it. */
+.repo-row{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;
+  background:#151d20;border:1px solid var(--line);border-radius:8px;padding:5px 6px 6px;transition:background .12s,border-color .12s}
+.repo-row:hover{background:#1a2427;border-color:#34454b}
+.repo-row.selected{background:#1a2f2c;border-color:#3f6b63;box-shadow:inset 3px 0 0 var(--accent)}
+/* One line per repository: name, then branch, then ahead/behind on the right. */
+.repo-line{flex:1 1 min(220px,100%);min-width:0;text-align:left;display:flex;align-items:baseline;gap:6px;background:transparent;border:0;border-radius:5px;padding:2px 4px}
+.repo-line:hover:not(:disabled){background:transparent}
+.repo-line strong{font-size:12.5px;font-weight:600;flex:0 1 auto;min-width:40px}
+.repo-row.selected .repo-line strong{color:var(--accent)}
+.repo-line strong,.repo-line small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repo-line small{flex:0 1 auto;min-width:30px;font-size:11px}
+.repo-line span{font:11px var(--mono);color:#9fd6c5;flex:none;margin-left:auto;white-space:nowrap}
+/* uncommitted-changes marker: amber dot + file count, right after the branch name */
+.repo-dirty{flex:none;align-self:center;display:inline-flex;align-items:center;gap:3px;font:600 10.5px var(--mono);font-style:normal;color:#e2b93d;white-space:nowrap}
+.repo-dirty::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+/* The card's buttons: one line, at the end of the name line when there is room, otherwise
+   on their own line inside the card under a thin divider. Buttons that still do not fit go
+   into a trailing ⋯ menu (see fitRepoActions). */
+.repo-acts{display:flex;flex-wrap:nowrap;gap:3px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto;justify-content:flex-end;overflow:hidden;padding:1px 0}
+.repo-acts>button{flex:none}
+.repo-acts>button[hidden]{display:none}
+.repo-more{padding:2px 6px;letter-spacing:1px}
+.repo-row .repo-act{background:transparent;border-color:#33444a}
+.repo-row .repo-act:hover:not(:disabled){background:var(--hover);border-color:#4c5f66}
+.repo-row.selected .repo-act{border-color:#3d5f59}
+.repo-pick{display:inline-flex;align-items:center;gap:4px}
+.repo-pick .dd-caret{border-left-width:3px;border-right-width:3px;border-top-width:4px}
+.repo-pick[aria-expanded="true"]{border-color:#4f8a7d;background:var(--hover)}
+.dd-row-act{flex:none;font-size:11px;padding:1px 8px}
+.dd-row-act.loading{padding-left:22px}
+.dd-row-act.loading::before{left:7px}
+.repo-act{font-size:11px;padding:2px 7px;white-space:nowrap}
+.repo-act.loading{padding-left:22px}
+.repo-act.loading::before{left:7px}
+.repo-head{flex-wrap:wrap;row-gap:4px}
+.repo-batch{display:flex;flex-wrap:wrap;gap:4px}
+.repo-batch button{white-space:nowrap}
+.repo-batch button.loading,#scope-toggle.loading{padding-left:22px}
+.repo-batch button.loading::before,#scope-toggle.loading::before{left:7px}
+
+.branch-bar{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;min-width:0}
+.b-repo{font-weight:600;font-size:13px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.b-up{color:var(--muted);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.b-count{font:11px var(--mono);color:var(--muted)}
+
+/* The changes list takes the height of its rows (capped), and the graph gets the rest. */
+.changes #files{flex:0 1 auto}
+.group{display:flex;align-items:center;gap:6px;padding:4px 2px 2px;font-size:11.5px;font-weight:600;color:var(--muted);cursor:pointer;user-select:none}
+.group .push{margin-left:auto}
+.group .caret{width:10px;display:inline-block;transition:transform .12s}
+.group[aria-expanded="false"] .caret{transform:rotate(-90deg)}
+.file{display:flex;align-items:center;gap:6px;padding:2px 4px 2px 14px;border-radius:5px;min-height:24px;cursor:pointer}
+.file:hover{background:var(--hover)}
+.file.active{background:#1f3a37}
+.tag{flex:none;font:11px var(--mono);width:16px;text-align:center;font-weight:600;color:var(--amber)}
+.tag.A,.tag.U{color:var(--green)}.tag.D{color:var(--red)}.tag.R,.tag.C{color:var(--blue)}.tag.X{color:var(--red)}
+.path{flex:1;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.path .dir{color:var(--muted);font-size:11.5px;margin-left:5px}
+.row-actions{flex:none;display:flex;gap:3px;opacity:0}
+.file:hover .row-actions,.file.active .row-actions,.file:focus-within .row-actions,.row-actions:has(.armed){opacity:1}
+.empty{color:var(--muted);font-size:12px;margin:4px 2px}
+
+.commit-box{flex:none}
+#staged-summary{font:11px var(--mono);color:var(--muted);margin-bottom:6px;white-space:pre-wrap}
+/* Commit message box with its actions (AI draft, commit, push) as icons at the bottom right. */
+.msg-box{position:relative;margin-bottom:6px}
+.msg-box textarea{margin:0;padding-right:86px}
+.msg-tools{position:absolute;right:4px;bottom:4px;display:flex;gap:2px}
+.msg-act{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:26px;padding:0 6px;border-color:transparent;background:transparent;color:var(--muted);white-space:nowrap;font-size:11.5px}
+.msg-act:hover:not(:disabled){color:var(--text);background:var(--hover);border-color:transparent}
+.msg-act svg{display:block}
+#commit.msg-act:not(:disabled){color:var(--accent)}
+.msg-act.loading{padding-left:6px;color:transparent}
+.msg-act.loading::before{left:50%;margin-left:-6px;color:var(--muted)}
+.msg-act.loading svg{visibility:hidden}
+.sync{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;min-width:0}
+.sync .dd{flex:1 1 140px;min-width:0}
+/* Background task: spinner inside the button, nothing else is blocked. */
+button.loading{position:relative;padding-left:25px;pointer-events:none}
+button.loading:disabled{opacity:.85}
+button.loading::before{content:"";position:absolute;left:9px;top:50%;width:10px;height:10px;margin-top:-6px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gp-spin .7s linear infinite}
+@keyframes gp-spin{to{transform:rotate(360deg)}}
+button.armed{border-color:#8a7333;color:var(--amber);background:#2a2618}
+button.armed:hover:not(:disabled){border-color:var(--amber);background:#332e1c}
+.sync>button:not(.dd){flex:none}
+#notice{white-space:pre-wrap;color:var(--warn);font-size:12px;margin-top:6px}
+#notice:empty{display:none}
+#notice.ok{color:var(--accent)}
+/* Collapsed panel: the notice stays (errors must not go unseen) but shrinks to its first line,
+   with "+N 行" on the right when there is more; clicking it opens the panel. */
+section[data-collapsed] #notice{position:relative;white-space:pre;overflow:hidden;text-overflow:ellipsis;max-height:1lh;cursor:pointer}
+section[data-collapsed] #notice[data-more]{padding-right:7em}
+section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 行，展开查看';position:absolute;right:0;top:0;color:var(--muted)}
+
+.graph-row{display:flex;gap:6px;align-items:center;min-height:21px;font-size:12px;padding:0 4px;border-radius:5px;cursor:pointer}
+.graph-row.plain{cursor:default}
+.graph-row:not(.plain):hover{background:var(--hover)}
+.graph-row.open{background:#1f3a37}
+.graph-rail{flex:none;align-self:stretch;display:flex;align-items:center}
+.graph-svg{display:block;overflow:visible}
+/* rows are exactly the SVG height so lane lines join up seamlessly between rows */
+.graph-row{min-height:22px;height:22px}
+.c-files{position:relative}
+.graph-rail-fill{position:absolute;left:4px;top:0;bottom:0}
+.graph-rail-fill .graph-fill{height:100%;width:100%}
+/* commit row: [graph] title ........ [labels] author */
+/* Branch labels show their full name: the title gives up its space first (it shrinks much
+   faster), and a label only truncates once the title is down to its minimum width. */
+.g-title{flex:1 100 auto;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-author{flex:none;color:var(--muted);font-size:11.5px;white-space:nowrap;min-width:3em;text-align:right}
+/* fixed width so the dates line up in a column on the right */
+.g-branch{flex:0 0 auto;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--lane,#5aa9ff) 75%,var(--muted));font:11px var(--mono);opacity:.9}
+.g-date{flex:none;width:11ch;color:var(--muted);font:11px var(--mono);white-space:nowrap;text-align:right;opacity:.85}
+/* 回滚 button: takes its space always (so columns stay aligned) but shows on row hover/focus */
+.g-roll{flex:none;padding:0 6px;height:17px;line-height:15px;visibility:hidden}
+.graph-row:hover .g-roll,.graph-row:focus-within .g-roll,.graph-row:focus .g-roll{visibility:visible}
+.g-roll:disabled{opacity:.4}
+.ref-viewing{--c:var(--amber);flex:none}
+#back-branch{flex:none;border-color:var(--amber);color:var(--amber)}
+.refs{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px;overflow:hidden}
+.ref{--c:var(--lane,#5aa9ff);flex:0 1 auto;min-width:0;display:inline-flex;align-items:center;gap:3px;height:17px;line-height:15px;padding:0 6px;border:1px solid color-mix(in srgb,var(--c) 55%,transparent);border-radius:9px;color:var(--c);background:color-mix(in srgb,var(--c) 10%,transparent);font:500 11px/15px var(--mono);white-space:nowrap;box-sizing:border-box}
+.ref-name{overflow:hidden;text-overflow:ellipsis}
+.ref-ico{flex:none;opacity:.85}
+.ref-current{background:var(--c);border-color:var(--c);color:#0e1416;font-weight:600}
+.ref-tag{--c:#e6c372}
+.ref-more{flex:none;--c:#8a9e9a;background:transparent}
+.c-files{padding:1px 0 4px}
+/* Files of an expanded commit start where the commit title starts (set per commit in JS). */
+.c-files .file{padding-left:var(--indent,28px);padding-right:4px}
+.stat{flex:none;font:11px var(--mono)}.stat .a{color:var(--green)}.stat .d{color:var(--red);margin-left:4px}
+
+#tip{position:fixed;z-index:20;width:440px;max-width:calc(100vw - 20px);max-height:calc(100vh - 60px);overflow:auto;box-sizing:border-box;background:#1a2427;border:1px solid #3b4d53;border-radius:8px;box-shadow:0 10px 30px #0008;padding:9px 11px;font-size:12px;display:none}
+#tip .t-head{display:flex;gap:6px;align-items:center;color:var(--muted);margin-bottom:6px;flex-wrap:wrap}
+#tip .t-author{color:var(--blue);font-weight:600}
+#tip .t-subject{font-weight:600;font-size:12.5px;margin-bottom:4px;overflow-wrap:anywhere}
+#tip .t-body{white-space:pre-wrap;overflow-wrap:anywhere;color:#c3d3cf;max-height:220px;overflow:auto;margin-bottom:6px}
+#tip .t-stat{border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
+#tip .t-stat .a{color:var(--green)}#tip .t-stat .d{color:var(--red)}
+#tip .t-foot{display:flex;align-items:center;gap:8px;margin-top:6px;font:11px var(--mono)}
+#tip a{color:var(--blue);text-decoration:none}#tip a:hover{text-decoration:underline}
+
+.diff-panel{min-height:0}
+#diff-title{font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#diff-sub{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.seg{display:flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:2px 8px;font-size:11px;background:transparent}
+.seg button[aria-pressed="true"]{background:#1f3a37;color:var(--accent)}
+#diff-box{display:flex;min-height:0;background:#0f1416;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#diff-view{flex:1;min-width:0;position:relative;font:12px/1.5 var(--mono)}
+/* Overview ruler: change markers for the whole file plus the visible area; it replaces the vertical scrollbar. */
+#diff-box.has-map #diff-view{scrollbar-width:none}
+#diff-box.has-map #diff-view::-webkit-scrollbar{width:0}
+#diff-map{flex:none;width:14px;position:relative;border-left:1px solid var(--line);background:#121a1d;cursor:pointer;touch-action:none}
+#codex-project[hidden],#diff-map[hidden]{display:none}
+#diff-map canvas{position:absolute;inset:0;width:100%;height:100%}
+#diff-map .thumb{position:absolute;left:0;right:0;background:#ffffff1c;border-top:1px solid #ffffff22;border-bottom:1px solid #ffffff22}
+#diff-map:hover .thumb,#diff-map.dragging .thumb{background:#ffffff2e}
+.placeholder{color:var(--muted);font:12px system-ui;padding:16px}
+table.diff{border-collapse:collapse;width:100%;table-layout:fixed}
+table.diff td{padding:0 8px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
+table.diff td.code{color:#d4d4d4}
+/* syntax colours: VS Code Dark+ */
+.hl-com{color:#6a9955}.hl-str{color:#ce9178}.hl-num{color:#b5cea8}.hl-kw{color:#569cd6}.hl-ctl{color:#c586c0}
+.hl-fn{color:#dcdcaa}.hl-type{color:#4ec9b0}.hl-var,.hl-key,.hl-attr{color:#9cdcfe}.hl-re{color:#d16969}
+.hl-tag{color:#569cd6}.hl-punc{color:#808080}.hl-sel{color:#d7ba7d}.hl-h{color:#569cd6;font-weight:600}.hl-b{font-weight:600}
+table.diff td.n{padding:0 6px;text-align:right;color:#56696c;user-select:none;white-space:nowrap;overflow:hidden}
+table.diff.split td.code.l{border-right:1px solid var(--line)}
+tr.hunk td{background:#16242c;color:var(--blue);padding:2px 8px}
+td.add{background:#16301f}td.del{background:#3a1c1f}td.n.add{background:#123020;color:#6fa77f}td.n.del{background:#38191c;color:#b9787a}
+td.blank{background:repeating-linear-gradient(-45deg,#141a1c,#141a1c 4px,#11171a 4px,#11171a 8px)}
+.diff-note{color:var(--warn);font:12px system-ui;padding:6px 10px;border-bottom:1px solid var(--line)}
+table.diff:not(.cf-table) td.code{cursor:text}
+table.diff tr.blame-on td{box-shadow:inset 0 1px #ffffff10,inset 0 -1px #ffffff10}
+table.diff tr.blame-on td.code:not(.add):not(.del){background:#172126}
+.blame{display:inline-block;max-width:100%;vertical-align:top;margin-left:2.5em;color:#7d8f95;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none;cursor:help}
+.blame.loading{opacity:.6;cursor:default}
+.blame.pending{color:var(--amber);opacity:.8}
+/* conflict editor (VS Code style: green = current, blue = incoming) */
+.cf-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;background:#131b1e;border-bottom:1px solid var(--line);font-family:system-ui}
+.cf-bar:empty{display:none}
+.cf-done{color:var(--accent);font:12px system-ui;padding:6px 10px;border-bottom:1px solid var(--line)}
+.cf-done.cf-warn{color:var(--warn)}
+tr.cf-head td{padding:3px 8px 2px;background:#0f1416;font:11.5px system-ui;color:var(--muted)}
+.cf-act{border:0;background:none;padding:0;font-size:11.5px;color:#9aa9b2;cursor:pointer}
+.cf-act:hover:not(:disabled){background:none;color:var(--text);text-decoration:underline}
+.cf-sep{margin:0 6px;color:#3a4a50}
+.cf-no{float:right;color:#56696c}
+tr.cf-ours td{background:#17302a}tr.cf-ours td.n{background:#14291f;color:#6fa77f}
+tr.cf-theirs td{background:#152a3d}tr.cf-theirs td.n{background:#12243a;color:#7fa6cf}
+tr.cf-base td{background:#262222}
+tr.cf-mark td{color:#7d8d92;font-style:italic}
+tr.cf-ours-mark td{background:#1d4434}tr.cf-theirs-mark td{background:#1b3c5c}tr.cf-base-mark td{background:#332b2b}
+/* merge in progress */
+#merge-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px;padding:6px 8px;border:1px solid #6b5a2c;border-radius:6px;background:#221f15;font-size:12px}
+#merge-bar[hidden]{display:none}
+#merge-bar .mb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+#merge-bar .mb-text b{color:var(--amber);margin-right:2px}
+#merge-bar .mb-status{color:var(--warn);white-space:nowrap}
+#merge-bar .mb-status.ok{color:var(--accent)}
+#merge-bar .spacer{flex:1}
+
+/* custom dropdown */
+.dd{display:inline-flex;align-items:center;gap:6px;min-width:0;text-align:left}
+.dd-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-caret{flex:none;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .12s}
+.dd[aria-expanded="true"]{border-color:#4f8a7d;background:var(--hover)}
+.dd[aria-expanded="true"] .dd-caret{transform:rotate(180deg)}
+.dd-placeholder .dd-label{color:var(--muted)}
+.dd-branch{flex:0 1 auto;max-width:100%;font:12px var(--mono);color:var(--accent);background:#1d3532;border-color:#2f5550}
+.dd-branch:hover:not(:disabled){background:#22403c;border-color:#3f6b63}
+/* remote picker in the title row, before the branch picker */
+.dd-remote{flex:0 1 auto;max-width:40%;font-size:12px;color:var(--blue);background:#1b2a36;border-color:#2e4458}
+.dd-remote:hover:not(:disabled){background:#21334a;border-color:#3d5a78}
+.dd-remote .dd-ico{flex:none}
+.dd-pop{position:fixed;z-index:30;background:#182226;border:1px solid #3b4d53;border-radius:8px;box-shadow:0 12px 32px #000a;display:flex;flex-direction:column;overflow:hidden}
+.dd-pop[hidden]{display:none}
+.dd-pop input[type=search]{margin:6px;width:auto;font-size:12px;padding:5px 8px}
+.dd-pop.no-search input[type=search]{display:none}
+.dd-list{overflow:auto;padding:0 4px 4px;min-height:0;outline:none}
+.dd-pop.no-search .dd-list{padding-top:4px}
+.dd-group{font-size:11px;font-weight:600;color:var(--muted);padding:6px 8px 3px;display:flex;gap:6px;align-items:center;position:sticky;top:0;background:#182226;z-index:1}
+.dd-group .count{font-weight:400}
+.dd-opt{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px;cursor:pointer;font-size:12px;min-height:26px}
+.dd-opt.active{background:var(--hover)}
+.dd-opt[aria-disabled="true"]{opacity:.5;cursor:default}
+.dd-check{flex:none;width:12px;color:var(--accent);font-size:11px}
+.dd-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.dd-text{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-text mark{background:none;color:var(--accent);font-weight:700}
+.dd-sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-badge{flex:none;font:10.5px var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:4px;padding:0 5px}
+.dd-badge.warn{color:var(--amber);border-color:#5d5130}
+.dd-status{font-size:11.5px;color:var(--muted);padding:2px 10px 4px}
+.dd-status.err{color:var(--warn)}
+.dd-empty{font-size:12px;color:var(--muted);padding:10px;text-align:center}
+.dd-foot{border-top:1px solid var(--line);padding:6px;display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.dd-foot button{margin-left:auto}
+html,body{max-width:100%;overflow-x:hidden}
+/* Default: repo list | working area, with the diff full-width underneath. The page scrolls vertically. */
+body{height:auto;min-height:100vh;overflow-y:auto}
+/* Two equal columns: 仓库 + 提交区 on the left, 更改 + 提交图 on the right
+   (the script moves the commit box into the left column at this width). */
+.layout{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"repo main" "diff diff";gap:8px;align-items:start}
+.layout>*{min-width:0}
+.repo-col{grid-area:repo}
+.main-col{grid-area:main}
+#diff-panel{grid-area:diff}
+.col{min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.repo-panel{min-height:0;max-height:100%}
+#repo-list{max-height:calc(100vh - 170px)}
+#diff-panel #diff-box{flex:1}
+.changes #files{max-height:300px}
+#history{max-height:480px}
+#diff-view{max-height:75vh;min-height:0}
+#diff-view:has(.placeholder){min-height:0}
+
+/* Two-column width. Collapsed panels shrink to their title bar. An expanded list panel
+   (仓库 on the left, 提交图 on the right) makes its column one screen tall and fills the
+   height the other panels leave, so there is no empty space under it. A column with no
+   expanded list panel is only as tall as its content (capped at one screen), so nothing
+   is stretched to fill space. */
+@media(min-width:821px) and (max-width:1679px){
+  /* 100vh minus the header (~38px) and the body's top/bottom padding (20px) */
+  .layout{--screen:calc(100vh - 58px);align-items:start}
+  .repo-col,.main-col{min-height:0;max-height:var(--screen)}
+  .repo-col:has(> .repo-panel:not([data-collapsed])),
+  .main-col:has(> .graph-box:not([data-collapsed])){height:var(--screen)}
+  .repo-panel{flex:1 1 0;min-height:120px}
+  .repo-panel[data-collapsed]{flex:none;min-height:0}
+  #repo-list{max-height:none;flex:1}
+  .changes{flex:0 1 auto;max-height:45%}
+  .main-col:not(:has(> .graph-box:not([data-collapsed]))) .changes{max-height:none}
+  .changes #files{max-height:none;flex:1 1 auto;min-height:0}
+  .graph-box{flex:1 1 0;min-height:120px}
+  .graph-box[data-collapsed]{flex:none;min-height:0}
+  #history{max-height:none;flex:1}
+}
+
+/* Very wide: three fixed-height columns, the diff gets its own column on the right. */
+@media(min-width:1680px){
+  body{height:100vh;overflow:hidden}
+  /* Column widths come from --repo-w / --main-w; the drag handles on the column edges change them. */
+  .layout{flex:1;min-height:0;grid-template-columns:minmax(0,var(--repo-w,340px)) minmax(0,var(--main-w,520px)) minmax(0,1fr);grid-template-areas:"repo main diff";align-items:stretch}
+  .repo-col{position:relative;max-height:none}
+  .main-col{position:relative}
+  .repo-panel{flex:1}
+  #repo-list{max-height:none;flex:1}
+  .main-col{min-height:0}
+  .changes{flex:0 1 auto;max-height:45%}
+  .changes #files{max-height:none}
+  .graph-box{flex:1 1 0;min-height:160px}
+  .graph-box[data-collapsed]{flex:none;min-height:0}
+  #history{max-height:none}
+  #diff-panel{min-height:0}
+  #diff-view{flex:1;max-height:none}
+}
+
+/* Drag handle on a column's right edge (very wide layout only). It sits in the 8px grid gap. */
+.col-resizer{display:none;position:absolute;top:0;bottom:0;right:-8px;width:8px;cursor:col-resize;z-index:5;touch-action:none}
+.col-resizer::after{content:"";position:absolute;top:0;bottom:0;left:3px;width:2px;border-radius:1px;background:transparent;transition:background .12s}
+.col-resizer:hover::after,.col-resizer.dragging::after,.col-resizer:focus-visible::after{background:#4f8a7d}
+.col-resizer:focus-visible{outline:none}
+body.col-resizing{cursor:col-resize;user-select:none}
+@media(min-width:1680px){.col-resizer{display:block}}
+
+/* Collapsible panels */
+.ptoggle{display:inline-flex;align-items:center;gap:5px;background:none;border:0;padding:0 2px;font-size:12px;font-weight:600;color:var(--muted);border-radius:4px}
+.ptoggle:hover:not(:disabled){background:none;color:var(--text)}
+.ptoggle .caret{display:inline-block;width:10px;font-size:10px;transition:transform .12s}
+.ptoggle[aria-expanded="false"] .caret{transform:rotate(-90deg)}
+section[data-collapsed]>.head{margin-bottom:0}
+section[data-collapsed]>:not(.head):not(#notice):not(#merge-bar){display:none!important}
+.b-toggle{min-width:0;max-width:100%}
+.b-toggle .b-repo{color:var(--text)}
+section[data-collapsed] .hint-text{display:none}
+.file-warning{background:#2a2618;border:1px solid #5d5130;color:var(--amber);border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:12.5px}
+.file-warning a{color:var(--accent)}
+/* In-page confirm dialog */
+#ask{border:1px solid #3b4d53;border-radius:10px;background:#182226;color:var(--text);padding:16px 18px 14px;width:min(420px,calc(100vw - 32px));box-shadow:0 18px 48px #000c}
+#ask::backdrop{background:#0009}
+.ask-title{font-size:13.5px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.ask-body{font-size:12px;color:#b9cbc7;white-space:pre-wrap;line-height:1.55;margin-top:8px;overflow-wrap:anywhere}
+.ask-fields{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.ask-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.ask-field input{background:#12191c;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;font:12px var(--mono);color:var(--text)}
+.ask-field input:focus{outline:none;border-color:var(--accent)}
+.repo-init{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:8px 2px;font-size:12px;color:var(--muted)}
+.repo-init code{font:11.5px var(--mono);color:var(--text);overflow-wrap:anywhere}
+.ask-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.ask-actions button{padding:5px 14px}
+/* Narrow: one column that scrolls vertically only. Every panel sizes to its content. */
+@media(max-width:820px){
+  .layout{display:flex;flex-direction:column;align-items:stretch}
+  .repo-col{position:static;max-height:none}
+  #repo-list{max-height:180px}
+  #history{max-height:360px}
+  #diff-view{max-height:70vh}
+}
+</style>
+<header><h1>Git 工作台</h1><span class="spacer"></span><select id="follow-source" aria-label="项目来源" class="mini"><option value="auto">自动识别</option><option value="claude">Claude</option><option value="codex">Codex</option></select><select hidden id="codex-project" aria-label="Codex 项目跟随方式" class="mini"><option value="">跟随当前聊天</option></select><button id="scope-toggle" class="mini">查看全部仓库</button><button id="refresh" class="mini">刷新</button></header>
+<div class="layout">
+<div class="col repo-col">
+<section class="repo-panel" data-panel="repo"><div class="head repo-head"><button class="ptoggle" aria-expanded="true"><span class="caret" aria-hidden="true">▾</span>仓库</button><span id="repo-batch" class="repo-batch push"></span></div>
+<div id="project-scope" role="status"></div>
+<input id="filter" type="search" aria-label="筛选仓库" placeholder="筛选仓库或分支">
+<div id="repo-list" class="scroll"></div><input id="repo" type="hidden"></section>
+<div class="col-resizer" data-var="--repo-w" role="separator" aria-orientation="vertical" aria-label="调整仓库列宽度" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
+</div>
+<div class="col main-col">
+<section class="commit-box" data-panel="commit" data-default="collapsed">
+<div class="head branch-bar"><button class="ptoggle b-toggle" aria-expanded="false" title="展开或收起提交与拉取推送"><span class="caret" aria-hidden="true">▾</span><span id="b-repo" class="b-repo"></span></button><button id="remote" class="dd dd-remote" aria-haspopup="listbox" aria-expanded="false" aria-label="远端" title="选择远端：检查更新、拉取和推送都用这个远端"><svg class="dd-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0 0 4.5 12Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span class="dd-label"></span><span class="dd-caret" aria-hidden="true"></span></button><button id="branch-select" class="dd dd-branch" aria-haspopup="listbox" aria-expanded="false" aria-label="切换分支"><span class="dd-label"></span><span class="dd-caret" aria-hidden="true"></span></button><span id="b-up" class="b-up"></span><span id="b-count" class="b-count"></span><button id="back-branch" class="mini" hidden></button></div>
+<div id="staged-summary"></div>
+<div class="msg-box"><textarea id="message" rows="1" placeholder="提交信息（⌘Enter 提交）"></textarea><div class="msg-tools"><button id="generate" class="msg-act" title="AI 生成提交信息（会通过 Kiro Proxy 发送暂存区差异）" aria-label="AI 生成提交信息"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 9.3 5.2 13 6.5 9.3 7.8 8 11.5 6.7 7.8 3 6.5 6.7 5.2Z" fill="currentColor"/><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6Z" fill="currentColor"/></svg></button><button id="commit" class="msg-act" title="提交暂存区（⌘Enter）" aria-label="提交暂存区"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="push-one" class="msg-act" aria-label="推送"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
+<div class="sync"><button id="fetch" title="检查更新（git fetch）：从所选远端下载最新的提交和分支信息，只更新远端分支记录（如 origin/master），不改本地分支和工作区">检查更新</button><button id="pull" title="拉取：检查所选远端的更新，并把当前分支快进到它跟踪的远端分支（只快进）">拉取</button><button id="push">全自动推送</button><button id="pull-from" class="repo-pick" aria-haspopup="listbox" aria-expanded="false" title="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；会冲突时先提示，确认后可以逐处解决冲突">拉取自<span class="dd-caret" aria-hidden="true"></span></button><button id="bump" title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）">升级版本号</button><button id="stash" title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净">储藏</button><button id="stash-pop">弹出</button></div>
+<div id="notice" role="status" aria-live="polite"></div>
+</section>
+<section class="changes" data-panel="changes"><div class="head"><button class="ptoggle" aria-expanded="true"><span class="caret" aria-hidden="true">▾</span>更改</button><span id="file-count" class="count"></span><span id="changes-tools" class="push row-actions" style="opacity:1"></span></div><div id="merge-bar" hidden></div><div id="files" class="scroll"></div></section>
+<section class="graph-box" data-panel="graph"><div class="head"><button class="ptoggle" aria-expanded="true"><span class="caret" aria-hidden="true">▾</span>提交图</button><small class="push hint-text">点击提交展开文件，悬停看详情</small></div><div id="history" class="scroll" aria-label="提交图"></div></section>
+<div class="col-resizer" data-var="--main-w" role="separator" aria-orientation="vertical" aria-label="调整中间列宽度" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
+</div>
+<section class="diff-panel" id="diff-panel"><div class="head"><span id="diff-title">差异</span><span id="diff-sub"></span><div class="seg push" role="group" aria-label="差异视图"><button id="mode-split" aria-pressed="false">并排</button><button id="mode-unified" aria-pressed="true">合并</button></div></div>
+<div id="diff-box"><div id="diff-view" class="scroll"><div class="placeholder">点击左侧的文件查看差异。</div></div><div id="diff-map" hidden aria-hidden="true"><div class="thumb"></div></div></div></section>
+</div>
+<div id="tip" role="tooltip"></div>
+<dialog id="ask" aria-labelledby="ask-title"><form method="dialog"><div id="ask-title" class="ask-title"></div><div id="ask-body" class="ask-body"></div><div id="ask-fields" class="ask-fields" hidden></div><div class="ask-actions"><button value="cancel" formnovalidate>取消</button><button value="ok" id="ask-ok" class="primary">确定</button></div></form></dialog>
+<div id="dd" class="dd-pop" hidden><input id="dd-search" type="search" autocomplete="off" spellcheck="false" aria-label="搜索"><div id="dd-status" class="dd-status" hidden></div><div id="dd-list" class="dd-list" role="listbox" tabindex="-1"></div><div id="dd-foot" class="dd-foot" hidden></div></div>
+<script>
+// Some hosts (sandboxed or data: pages) throw on localStorage / sessionStorage access. Fall back to an
+// in-memory store so the rest of the page still runs instead of stopping here.
+const safeStorage = kind => {
+  try { const s = window[kind]; s.getItem(''); return s; }
+  catch (_) {
+    const m = new Map();
+    return {getItem:k => m.has(k) ? m.get(k) : null, setItem:(k, v) => m.set(k, String(v)), removeItem:k => m.delete(k)};
+  }
+};
+const prefs = safeStorage('localStorage');
+const sessionPrefs = safeStorage('sessionStorage');
+const el = id => document.getElementById(id);
+const tasks = new Map();  // background remote task: button id -> repository path
+let state, scope, busy = false, allRepos = false, repos = [];
+// Default is 合并 (unified). The old key was written on every load, so it is ignored;
+// only a click on 并排 / 合并 is remembered, under the new key.
+let diffMode = prefs.getItem('gp-diff-view') || 'unified';
+let lastDiff = null;       // {title, sub, patch, partial, binary, tooLarge}
+let activeKey = '';        // marks the file row whose diff is open
+const openCommits = new Map();  // hash -> detail (expanded rows)
+const detailCache = new Map();  // repo|hash -> detail
+let graphBranch = new Map();     // commit hash -> branch inferred by the commit graph
+const collapsed = new Set(JSON.parse(prefs.getItem('gp-collapsed') || '[]'));
+
+async function call(op, args = {}) {
+  const response = await fetch('/api', {
+    method:'POST', headers:{'Content-Type':'application/json','X-Local-Git-Panel':'1'},
+    body:JSON.stringify({op,repo:el('repo').value,project:scope?.project,followSource:el('follow-source').value,codexProject:el('codex-project').value,...args})
+  });
+  const body = await response.json();
+  if (body.error) throw new Error(body.error);
+  return body.data;
+}
+function notice(text, ok = false) {
+  const n = el('notice');
+  n.textContent = text;
+  n.classList.toggle('ok', ok);
+  const more = text ? text.split('\n').length - 1 : 0;
+  if (more) n.dataset.more = more; else delete n.dataset.more;
+}
+el('notice').addEventListener('click', e => {
+  const section = e.currentTarget.closest('section[data-collapsed]');
+  if (section && !getSelection().toString()) section.querySelector('.ptoggle').click();
+});
+function node(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function btn(text, className, title, onclick) {
+  const b = node('button', className, text);
+  if (title) { b.title = title; b.setAttribute('aria-label', title); }
+  b.onclick = e => { e.stopPropagation(); onclick(); };
+  return b;
+}
+function run(fn) {
+  return async () => {
+    if (busy) return;
+    busy = true;
+    const controls = [...document.querySelectorAll('button:not(.ptoggle):not(.repo-act),select,input,textarea')].filter(c => !c.closest('#ask'));
+    const before = controls.map(c => c.disabled);
+    controls.forEach(c => c.disabled = true);
+    notice('');
+    try { await fn(); }
+    catch (e) { notice(e.message); }
+    finally {
+      busy = false;
+      controls.forEach((c, i) => { if (c.isConnected) c.disabled = before[i]; });
+      syncControls();
+    }
+  };
+}
+/* ---------- in-page confirm dialog ----------
+   window.confirm() is not available in every host (Claude's built-in browser answers it
+   with Cancel), so confirmations use this dialog instead. Resolves true on 确定. */
+function ask(message, okText = '确定', fields = null) {
+  const dialog = el('ask');
+  if (dialog.open) dialog.close('cancel');
+  const [head, ...rest] = message.split('\n');
+  el('ask-title').textContent = head;
+  el('ask-body').textContent = rest.join('\n').trim();
+  el('ask-body').hidden = !el('ask-body').textContent;
+  el('ask-ok').textContent = okText;
+  // Optional text inputs: [{label, value, placeholder}]. With fields the promise resolves
+  // to their trimmed values on 确定 (null on cancel) instead of true / false.
+  const inputs = (fields || []).map(f => {
+    const input = node('input');
+    input.type = 'text'; input.value = f.value || ''; input.placeholder = f.placeholder || '';
+    input.spellcheck = false; input.autocomplete = 'off';
+    // Enter would submit the form through its first button (取消), so treat it as 确定.
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); dialog.close('ok'); } };
+    const label = node('label', 'ask-field');
+    label.append(node('span', '', f.label), input);
+    return {label, input};
+  });
+  el('ask-fields').replaceChildren(...inputs.map(i => i.label));
+  el('ask-fields').hidden = !inputs.length;
+  closeDropdown(); hideTip();
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      const ok = dialog.returnValue === 'ok';
+      resolve(fields ? (ok ? inputs.map(i => i.input.value.trim()) : null) : ok);
+    };
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    (inputs[0]?.input || el('ask-ok')).focus();
+  });
+}
+el('ask').addEventListener('click', e => { if (e.target === el('ask')) el('ask').close('cancel'); });
+
+/* ---------- collapsible panels (state is remembered) ---------- */
+const panelState = JSON.parse(prefs.getItem('gp-panels') || '{}');
+for (const section of document.querySelectorAll('section[data-panel]')) {
+  const id = section.dataset.panel;
+  const toggle = section.querySelector('.ptoggle');
+  const apply = open => {
+    toggle.setAttribute('aria-expanded', String(open));
+    section.toggleAttribute('data-collapsed', !open);
+  };
+  // A panel marked data-default="collapsed" starts closed until the user opens it once.
+  apply(panelState[id] ?? section.dataset.default !== 'collapsed');
+  toggle.onclick = e => {
+    e.stopPropagation();
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    panelState[id] = open;
+    prefs.setItem('gp-panels', JSON.stringify(panelState));
+    apply(open);
+    if (open && id === 'graph') alignCommitFiles();
+  };
+}
+
+/* ---------- custom dropdown ----------
+   Each dropdown is a button with a value. Opening it shows one shared popover with
+   optional search, grouped options, keyboard navigation and an optional footer action. */
+const dropdowns = {};
+let ddOpen = null, ddItems = [], ddActive = -1;
+function dropdown(id, config) {
+  const button = el(id);
+  const dd = {id, button, value:'', items:[], label:'', ...config};
+  dropdowns[id] = dd;
+  button.onclick = e => { e.stopPropagation(); ddOpen === dd ? closeDropdown() : openDropdown(dd); };
+  button.onkeydown = e => {
+    if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); openDropdown(dd); }
+  };
+  return dd;
+}
+function setDropdown(dd, items, value, label) {
+  dd.items = items;
+  dd.value = value;
+  const chosen = items.find(i => i.value === value);
+  dd.button.querySelector('.dd-label').textContent = label ?? chosen?.label ?? dd.placeholder ?? '';
+  dd.button.title = (dd.title ? dd.title + '：' : '') + (chosen?.label ?? label ?? '');
+  if (ddOpen === dd) drawDropdown();
+}
+function highlight(text, query) {
+  const span = node('span', 'dd-text');
+  const at = query ? text.toLowerCase().indexOf(query) : -1;
+  if (at < 0) { span.textContent = text; return span; }
+  span.append(text.slice(0, at), node('mark', '', text.slice(at, at + query.length)), text.slice(at + query.length));
+  return span;
+}
+function drawDropdown() {
+  const dd = ddOpen;
+  if (!dd) return;
+  const query = el('dd-search').value.trim().toLowerCase();
+  const list = el('dd-list');
+  const parts = [];
+  ddItems = [];
+  const groups = new Map();
+  for (const item of dd.items) {
+    if (query && !(item.search ?? item.label).toLowerCase().includes(query)) continue;
+    if (!groups.has(item.group ?? '')) groups.set(item.group ?? '', []);
+    groups.get(item.group ?? '').push(item);
+  }
+  for (const [group, items] of groups) {
+    if (group) {
+      const head = node('div', 'dd-group', group);
+      head.append(node('span', 'count', String(items.length)));
+      parts.push(head);
+    }
+    for (const item of items) {
+      const opt = node('div', 'dd-opt');
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', String(item.value === dd.value));
+      if (item.disabled) opt.setAttribute('aria-disabled', 'true');
+      const main = node('span', 'dd-main');
+      main.append(highlight(item.label, query));
+      if (item.sub) main.append(node('span', 'dd-sub', item.sub));
+      opt.append(node('span', 'dd-check', item.value === dd.value ? '✓' : ''), main);
+      for (const badge of item.badges || []) opt.append(node('span', 'dd-badge' + (badge.warn ? ' warn' : ''), badge.text));
+      if (dd.rowAction) opt.append(dd.rowAction(item));
+      if (item.title) opt.title = item.title;
+      const index = ddItems.length;
+      ddItems.push({item, opt});
+      opt.onmousemove = () => { if (ddActive !== index) setActive(index, false); };
+      opt.onclick = e => { e.stopPropagation(); choose(index); };
+      parts.push(opt);
+    }
+  }
+  if (!ddItems.length) parts.push(node('div', 'dd-empty', query ? '没有匹配“' + el('dd-search').value.trim() + '”的项' : (dd.empty || '没有可选项')));
+  list.replaceChildren(...parts);
+  const selected = ddItems.findIndex(x => x.item.value === dd.value && !x.item.disabled);
+  setActive(query ? ddItems.findIndex(x => !x.item.disabled) : selected >= 0 ? selected : ddItems.findIndex(x => !x.item.disabled), true);
+  const foot = el('dd-foot');
+  foot.hidden = !dd.footer;
+  if (dd.footer) foot.replaceChildren(...dd.footer());
+}
+function setActive(index, scroll) {
+  ddItems[ddActive]?.opt.classList.remove('active');
+  ddActive = index;
+  const entry = ddItems[index];
+  if (!entry) return;
+  entry.opt.classList.add('active');
+  if (scroll) entry.opt.scrollIntoView({block:'nearest'});
+}
+function moveActive(step) {
+  if (!ddItems.length) return;
+  let i = ddActive;
+  for (let n = 0; n < ddItems.length; n++) {
+    i = (i + step + ddItems.length) % ddItems.length;
+    if (!ddItems[i].item.disabled) { setActive(i, true); return; }
+  }
+}
+function choose(index) {
+  const entry = ddItems[index];
+  if (!entry || entry.item.disabled) return;
+  const dd = ddOpen;
+  closeDropdown();
+  dd.button.focus();
+  if (entry.item.value !== dd.value || dd.reselect) dd.onSelect(entry.item);
+}
+function placeDropdown() {
+  const dd = ddOpen, pop = el('dd');
+  if (!dd) return;
+  const r = dd.button.getBoundingClientRect();
+  const width = Math.min(Math.max(r.width, dd.minWidth || 240), innerWidth - 16);
+  const left = Math.max(8, Math.min(r.left, innerWidth - width - 8));
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
+  const up = below < 220 && above > below;
+  pop.style.width = width + 'px';
+  pop.style.left = left + 'px';
+  pop.style.maxHeight = Math.min(dd.maxHeight || 420, up ? above : below) + 'px';
+  pop.style.top = up ? '' : (r.bottom + 4) + 'px';
+  pop.style.bottom = up ? (innerHeight - r.top + 4) + 'px' : '';
+}
+function openDropdown(dd) {
+  if (dd.button.disabled) return;
+  if (ddOpen && ddOpen !== dd) closeDropdown();
+  hideTip();
+  ddOpen = dd;
+  const pop = el('dd');
+  pop.classList.toggle('no-search', !dd.searchable);
+  el('dd-search').value = '';
+  el('dd-search').placeholder = dd.searchPlaceholder || '搜索';
+  setDropdownStatus('');
+  pop.hidden = false;
+  dd.button.setAttribute('aria-expanded', 'true');
+  drawDropdown();
+  placeDropdown();
+  (dd.searchable ? el('dd-search') : el('dd-list')).focus();
+  dd.onOpen?.();
+}
+function closeDropdown() {
+  if (!ddOpen) return;
+  ddOpen.button.setAttribute('aria-expanded', 'false');
+  ddOpen = null;
+  el('dd').hidden = true;
+}
+function setDropdownStatus(text, error = false) {
+  const s = el('dd-status');
+  s.hidden = !text;
+  s.textContent = text;
+  s.classList.toggle('err', error);
+}
+el('dd-search').oninput = drawDropdown;
+el('dd').onclick = e => e.stopPropagation();
+el('dd').onkeydown = e => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); moveActive(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); moveActive(-1); }
+  else if (e.key === 'Enter') { e.preventDefault(); choose(ddActive); }
+  else if (e.key === 'Escape') { e.preventDefault(); const b = ddOpen?.button; closeDropdown(); b?.focus(); }
+  else if (e.key === 'Tab') closeDropdown();
+};
+document.addEventListener('click', closeDropdown);
+addEventListener('resize', () => { placeDropdown(); });
+document.addEventListener('scroll', e => { if (ddOpen && !el('dd').contains(e.target)) closeDropdown(); }, true);
+const CONFLICT = new Set(['DD','AU','UD','UA','DU','AA','UU']);
+const isConflict = f => CONFLICT.has(f.code);
+const hasStaged = f => !isConflict(f) && f.code[0] !== ' ' && f.code[0] !== '?';
+const hasUnstaged = f => !isConflict(f) && f.code[1] !== ' ';
+function letter(f, staged) {
+  if (isConflict(f)) return 'X';
+  if (f.code === '??') return 'U';
+  return f.code[staged ? 0 : 1];
+}
+function pathCell(path, old) {
+  const cell = node('span', 'path');
+  const clean = path.replace(/\/$/, '');
+  const cut = clean.lastIndexOf('/');
+  cell.append(cut < 0 ? clean : clean.slice(cut + 1));
+  const dir = old ? old + ' →' : (cut < 0 ? '' : clean.slice(0, cut));
+  if (dir) cell.append(node('span', 'dir', dir));
+  cell.title = old ? old + ' → ' + path : path;
+  return cell;
+}
+
+/* ---------- working tree ---------- */
+function syncControls() {
+  const s = state;
+  el('commit').disabled = busy || !s || !s.staged || !s.tree;
+  el('generate').disabled = busy || !s || !s.staged;
+  // The three icons in the message box act on the staging area, so all of them need
+  // something staged; with nothing staged they are disabled and say why.
+  el('push-one').disabled = busy || !s?.staged || !s?.branch || !s?.remotes.length;
+  if (!el('push-one').dataset.armedFor) el('push-one').title = !s?.remotes.length ? '没有配置远端'
+    : !s.staged ? '暂存区为空，无法推送。请先暂存要提交的文件'
+    : '推送：只把当前分支推送到所选远端（' + (dropdowns.remote.value || s.remotes[0]) + '）的同名分支，不提交任何改动';
+  el('generate').title = s && !s.staged ? '暂存区为空，无法生成提交信息' : 'AI 生成提交信息（会通过 Kiro Proxy 发送暂存区差异）';
+  el('commit').title = s && !s.staged ? '暂存区为空，无法提交' : '提交暂存区（⌘Enter）';
+  el('pull').disabled = busy || !s?.upstream;
+  el('push').disabled = busy || !s?.branch || !s?.remotes.length;
+  if (!el('push').dataset.armedFor) el('push').title = s?.remotes.length
+    ? '全自动推送：暂存全部改动，用 AI 生成提交信息并提交（提交信息框里已填写时直接用它），再把当前分支推送到全部远端（'
+      + s.remotes.join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会通过 Kiro Proxy 发送暂存区差异'
+    : '没有配置远端';
+  el('stash').disabled = busy || !s?.files.length || s.files.some(isConflict);
+  const stashes = s?.stashCount || 0;
+  el('stash-pop').textContent = stashes ? '弹出 ' + stashes : '弹出';
+  el('stash-pop').disabled = busy || !stashes;
+  el('stash-pop').title = stashes
+    ? '弹出：把最近一次储藏的改动恢复到工作区并删除这条储藏（共 ' + stashes + ' 条储藏）。恢复时有冲突会保留这条储藏'
+    : '弹出：没有储藏';
+  const bumping = !!s && repoTasks.get(s.path) === 'bump';
+  el('bump').classList.toggle('loading', bumping);
+  el('bump').disabled = busy || !s || repoTasks.has(s.path);
+  const merging = !!s && repoTasks.get(s.path) === 'pull';
+  el('pull-from').classList.toggle('loading', merging);
+  el('pull-from').disabled = busy || !s?.branch || merging;
+  el('fetch').disabled = busy || !s?.remotes.length;
+  el('branch-select').disabled = busy || !s;
+  // Stays usable with no remotes: its footer is where a remote URL is set.
+  el('remote').disabled = busy || !s;
+  // A button whose background task is still running stays disabled (with its spinner).
+  for (const id of tasks.keys()) el(id).disabled = true;
+}
+function trackBadges(track) {
+  if (!track || track === 'gone') return track === 'gone' ? [{text:'远端已删除', warn:true}] : [];
+  return track.replace('ahead ', '↑').replace('behind ', '↓').split(', ').map(text => ({text, warn:text.startsWith('↓')}));
+}
+function shortDate(iso) {
+  if (!iso) return '';
+  const rel = relative(iso);
+  return rel || absolute(iso);
+}
+// 拉取自 merges a *different* branch (local or remote) into the current branch.
+// The current branch and its own copies on any remote (origin/master, gitee/master when
+// on master) are left out: bringing those in is what 拉取 does.
+// Values are 'local:<name>' / 'remote:<name>'.
+function mergeItems(s) {
+  const items = [];
+  if (s.branch) {
+    const sameBranch = name => name === s.upstream || name.split('/').slice(1).join('/') === s.branch;
+    for (const b of s.branches) {
+      if (b.current) continue;
+      items.push({value:'local:' + b.name, label:b.name, group:'本地分支', search:b.name,
+        sub:[b.upstream ? '→ ' + b.upstream : '', shortDate(b.date)].filter(Boolean).join(' · ')});
+    }
+    for (const r of s.remoteBranches) {
+      if (sameBranch(r.name)) continue;
+      items.push({value:'remote:' + r.name, label:r.name, group:'远端分支',
+        sub:[r.author, shortDate(r.date)].filter(Boolean).join(' · ')});
+    }
+  }
+  return items;
+}
+function groupRow(id, title, items, actions) {
+  const head = node('div', 'group');
+  head.setAttribute('role', 'button'); head.tabIndex = 0;
+  head.setAttribute('aria-expanded', String(!collapsed.has(id)));
+  head.append(node('span', 'caret', '▾'), title, node('span', 'count', String(items.length)));
+  const tools = node('span', 'push row-actions'); tools.style.opacity = 1;
+  actions.forEach(a => tools.append(a));
+  head.append(tools);
+  const toggle = () => {
+    collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+    prefs.setItem('gp-collapsed', JSON.stringify([...collapsed]));
+    renderFiles();
+  };
+  head.onclick = toggle;
+  head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+  return head;
+}
+function fileRow(f, kind) {
+  const key = kind + ':' + f.path;
+  const row = node('div', 'file' + (activeKey === key ? ' active' : ''));
+  row.tabIndex = 0;
+  const actions = node('span', 'row-actions');
+  if (kind === 'staged') actions.append(btn('−', 'icon', '取消暂存 ' + f.path, run(() => mutate('unstage', [f.path]))));
+  if (kind === 'unstaged') actions.append(
+    discardButton([f], '放弃更改 ' + f.path + (f.code === '??' ? '（未跟踪文件会移到废纸篓）' : '（恢复到暂存区或上次提交的内容）')),
+    btn('+', 'icon', '暂存 ' + f.path, run(() => mutate('stage', [f.path]))));
+  if (kind === 'conflict') actions.append(...conflictActions(f));
+  row.append(node('span', 'tag ' + letter(f, kind === 'staged'), letter(f, kind === 'staged')), pathCell(f.path, f.old), actions);
+  const open = kind === 'conflict' ? run(() => openConflict(f.path)) : run(async () => {
+    const result = await call('diff', {path:f.path, staged:kind === 'staged'});
+    activeKey = key;
+    showDiff({title:f.path, sub:kind === 'staged' ? '已暂存的更改' : kind === 'conflict' ? '冲突（工作区）' : f.code === '??' ? '新文件（未跟踪）' : '工作区更改', ...result,
+      blame:{source:kind === 'staged' ? 'staged' : f.code === '??' ? 'untracked' : 'worktree', path:f.path, repo:state.path}});
+    renderFiles();
+  });
+  row.onclick = open;
+  row.onkeydown = e => { if (e.key === 'Enter') open(); };
+  return row;
+}
+/* ---------- merge conflicts ----------
+   A merge that would conflict is only started after asking. While it is open (state.merging)
+   the 更改 panel shows a bar with 完成合并 / 放弃合并, and clicking a conflicted file opens it in
+   the diff panel as a conflict editor: each conflict block offers 采用当前 / 采用传入 / 保留双方,
+   like VS Code's inline merge actions. */
+function askConflictMerge(name, w) {
+  const listed = w.files.slice(0, 8).join('、') + (w.files.length > 8 ? ` 等 ${w.files.length} 个文件` : '');
+  return ask(`${name}：把 ${w.source} 合并到 ${w.into} 会产生冲突\n冲突文件：${listed}\n\n继续合并后，冲突文件会列在「更改」里，可以逐处选择保留当前（${w.into}）还是传入（${w.source}）的内容，全部解决后点「完成合并」。也可以随时「放弃合并」，回到合并前的状态。`, '仍要合并');
+}
+// 拉取 when the branch and its upstream have diverged: merge the upstream into it instead.
+async function mergeUpstream(result) {
+  const d = result.diverged, name = result.path.split('/').at(-1);
+  const go = await ask(`${d.branch} 和 ${d.upstream} 已分叉\n本地领先 ${d.ahead} 个提交、落后 ${d.behind} 个提交，无法快进。\n\n要把 ${d.upstream} 合并到 ${d.branch} 吗？会生成一个合并提交；有冲突时会先告诉你。`, '合并');
+  if (!go) return {result, message:`已取消：${d.branch} 和 ${d.upstream} 已分叉，没有改动`, warn:true};
+  const args = {kind:'remote', source:d.upstream, branch:d.branch, repo:result.path};
+  let merged = await call('sync_branch', args);
+  if (merged.wouldConflict) {
+    render(merged);
+    if (!await askConflictMerge(name, merged.wouldConflict)) return {result:merged, message:'已取消合并，工作区没有改动', warn:true};
+    merged = await call('sync_branch', {...args, allowConflicts:true});
+  }
+  return {result:merged, message:mergeMessage(merged.merged), warn:merged.merged.mode === 'conflict'};
+}
+function renderMergeBar(s) {
+  const bar = el('merge-bar');
+  if (!s?.merging) { bar.hidden = true; bar.replaceChildren(); return; }
+  const left = s.files.filter(isConflict).length;
+  bar.hidden = false;
+  const text = node('span', 'mb-text');
+  text.append(node('b', '', '合并中'), ' ' + (s.merging.message || '合并 ' + s.merging.head));
+  const status = node('span', 'mb-status' + (left ? '' : ' ok'), left ? `还有 ${left} 个冲突文件` : '冲突已全部解决');
+  const finish = btn('完成合并', 'mini primary', left ? '先解决所有冲突文件' : '提交合并结果（生成合并提交）',
+    run(async () => { render(await call('merge_commit')); clearDiff(); notice('合并完成，已生成合并提交', true); }));
+  finish.disabled = !!left;   // run() itself ignores clicks while busy
+  const abort = node('button', 'mini');
+  abort.textContent = '放弃合并';
+  abort.title = '放弃这次合并（git merge --abort），工作区和分支回到合并前';
+  let armed = 0;
+  abort.onclick = e => {
+    e.stopPropagation();
+    if (!abort.classList.contains('armed')) {
+      abort.classList.add('armed'); abort.textContent = '确认放弃？';
+      armed = setTimeout(() => { abort.classList.remove('armed'); abort.textContent = '放弃合并'; }, 6000);
+      return;
+    }
+    clearTimeout(armed);
+    run(async () => { render(await call('merge_abort')); clearDiff(); notice('已放弃合并，回到合并前的状态', true); })();
+  };
+  bar.replaceChildren(text, status, node('span', 'spacer'), abort, finish);
+}
+// Conflict file row: opens the conflict editor; ✓ marks it resolved (git add).
+function conflictActions(f) {
+  const mark = btn('✓', 'icon', '标记为已解决（暂存这个文件）。文件里还有冲突块时会拒绝', run(async () => {
+    const r = await call('conflict_mark', {path:f.path});
+    if (activeKey === 'conflict:' + f.path) clearDiff();
+    render(r.snapshot);
+  }));
+  return [mark];
+}
+async function openConflict(path) {
+  const view = await call('conflict_view', {path});
+  activeKey = 'conflict:' + path;
+  showConflict(view);
+  renderFiles();
+}
+// Conflict codes: which side deleted the file (VS Code shows the same choices).
+const CONFLICT_KIND = {UU:'双方都修改了', AA:'双方都新增了', DU:'当前分支删除了，传入分支修改了', UD:'当前分支修改了，传入分支删除了',
+  AU:'当前分支新增，传入分支有冲突', UA:'传入分支新增，当前分支有冲突', DD:'双方都删除了'};
+function showConflict(v) {
+  lastDiff = {conflict:v, title:v.path};
+  el('diff-title').textContent = v.path;
+  el('diff-title').title = v.path;
+  const left = v.blocks;
+  const lineConflict = v.exists && !v.binary && (v.code === 'UU' || v.code === 'AA' || left);
+  el('diff-sub').textContent = '  冲突 · ' + (CONFLICT_KIND[v.code] || v.code) + (lineConflict ? (left ? ` · 还有 ${left} 处` : ' · 已全部选择') : '');
+  drawDiff();
+}
+function conflictCall(op, args) {
+  const v = lastDiff?.conflict;
+  if (!v) return;
+  run(async () => {
+    try {
+      const r = await call(op, {path:v.path, ...args});
+      render(r.snapshot);
+      if (r.view) showConflict(r.view);
+      else { clearDiff(); notice(v.path + ' 已解决', true); }
+    } catch (e) {
+      // The file changed elsewhere (or the block list did): show the fresh version.
+      try { showConflict(await call('conflict_view', {path:v.path})); } catch (_) { clearDiff(); }
+      throw e;
+    }
+  })();
+}
+function drawConflict(v) {
+  const box = node('div', 'cf');
+  const bar = node('div', 'cf-bar');
+  const choices = [];
+  if (v.exists && !v.binary && v.blocks) {
+    choices.push(btn('全部采用当前', 'mini', '每一处都保留当前分支（HEAD）的内容', () => conflictCall('conflict_resolve', {choice:'current', index:'all', sha:v.sha})),
+                 btn('全部采用传入', 'mini', '每一处都保留传入分支的内容', () => conflictCall('conflict_resolve', {choice:'incoming', index:'all', sha:v.sha})),
+                 btn('全部保留双方', 'mini', '每一处都先放当前、再放传入的内容', () => conflictCall('conflict_resolve', {choice:'both', index:'all', sha:v.sha})));
+  }
+  // One side deleted the file: only the other side has a version to take.
+  const deleted = v.code === 'DU' || v.code === 'UD' || v.code === 'DD' || !v.exists;
+  if (v.exists && (v.binary || v.code !== 'UU')) {
+    if (v.code !== 'DU') choices.push(btn('整个文件用当前', 'mini', '用当前分支版本的整个文件（git checkout --ours）', () => conflictCall('conflict_take', {side:'ours'})));
+    if (v.code !== 'UD') choices.push(btn('整个文件用传入', 'mini', '用传入分支版本的整个文件（git checkout --theirs）', () => conflictCall('conflict_take', {side:'theirs'})));
+  }
+  if (deleted) {
+    choices.push(btn('删除文件', 'mini', '接受删除：从仓库里删掉这个文件并标记为已解决', () => conflictCall('conflict_mark', {action:'rm'})));
+    if (v.exists) choices.push(btn('保留文件', 'mini primary', '保留工作区里的这个文件（' + (v.code === 'DU' ? '传入分支修改后的版本' : '当前分支修改后的版本') + '）并标记为已解决', () => conflictCall('conflict_mark', {})));
+  }
+  if (v.exists && !v.binary && !v.blocks && !deleted) {
+    choices.push(btn('标记为已解决', 'mini primary', '暂存这个文件（git add）', () => conflictCall('conflict_mark', {})));
+  }
+  if (v.exists && !v.binary && (v.code === 'UU' || v.code === 'AA')) {
+    choices.push(btn('重置冲突', 'mini', '撤销这个文件里的所有选择，恢复冲突标记（git checkout -m）', () => conflictCall('conflict_reset', {})));
+  }
+  bar.append(...choices);
+  box.append(bar);
+  if (!v.exists) { box.append(node('div', 'placeholder', '工作区里没有这个文件（' + (CONFLICT_KIND[v.code] || v.code) + '）。选择删除，或在上方用某一边的版本。')); return box; }
+  if (v.binary) { box.append(node('div', 'placeholder', '二进制文件，无法逐处合并。请整个文件选用一边。')); return box; }
+  if (deleted) box.append(node('div', 'cf-done cf-warn', v.code === 'DU' ? '当前分支删除了这个文件，传入分支修改了它。下面是传入分支修改后的内容：选择「保留文件」或「删除文件」。'
+    : '传入分支删除了这个文件，当前分支修改了它。下面是当前分支的内容：选择「保留文件」或「删除文件」。'));
+  else if (!v.blocks) box.append(node('div', 'cf-done', '这个文件的冲突都已选择。检查无误后点「标记为已解决」，或在编辑器里继续修改后再标记。'));
+  const table = node('table', 'diff cf-table');
+  cols(table, ['46px', '']);
+  const P = painter(v.path, 0);
+  let st = P.start();
+  const line = (n, text, cls, state) => {
+    const tr = node('tr', cls || '');
+    tr.append(td('n', n ?? ''), state === undefined ? td('code', text) : codeTd('code', P.line(text, state)));
+    table.append(tr);
+  };
+  for (const seg of v.segments) {
+    if (seg.type === 'text') { seg.lines.forEach((t, k) => line(seg.line + k, t, '', st)); continue; }
+    const head = node('tr', 'cf-head');
+    const cell = node('td'); cell.colSpan = 2;
+    const act = (label, choice, title) => {
+      const a = btn(label, 'cf-act', title, () => conflictCall('conflict_resolve', {choice, index:seg.index, sha:v.sha}));
+      return a;
+    };
+    cell.append(act('采用当前更改', 'current', '这一处保留当前分支的内容'), node('span', 'cf-sep', '|'),
+      act('采用传入的更改', 'incoming', '这一处保留传入分支的内容'), node('span', 'cf-sep', '|'),
+      act('保留双方更改', 'both', '这一处先放当前、再放传入的内容'),
+      node('span', 'cf-no', `第 ${seg.index + 1} / ${v.blocks} 处`));
+    head.append(cell);
+    table.append(head);
+    let n = seg.line;
+    line(n++, '<<<<<<< ' + seg.oursLabel + '  （当前更改）', 'cf-mark cf-ours-mark');
+    // Each side starts from the state before the block; the text after it continues from "ours".
+    const ours = st && structuredClone(st), base = st && structuredClone(st), theirs = st && structuredClone(st);
+    seg.ours.forEach(t => line(n++, t, 'cf-ours', ours));
+    if (seg.base) {
+      line(n++, '||||||| ' + seg.baseLabel + '  （共同祖先）', 'cf-mark cf-base-mark');
+      seg.base.forEach(t => line(n++, t, 'cf-base', base));
+    }
+    line(n++, '=======', 'cf-mark');
+    seg.theirs.forEach(t => line(n++, t, 'cf-theirs', theirs));
+    st = ours;
+    line(n++, '>>>>>>> ' + seg.theirsLabel + '  （传入的更改）', 'cf-mark cf-theirs-mark');
+  }
+  box.append(table);
+  return box;
+}
+async function mutate(op, paths) {
+  render(await call(op, {paths}));
+}
+/* 放弃更改 (−): the first click arms the button ("放弃？"), a second click within 6s discards.
+   Tracked files are restored from the index; untracked files are moved to the Trash. */
+function discardButton(files, title) {
+  const b = btn('−', 'icon discard', title, () => {
+    if (!b.classList.contains('armed')) {
+      b.classList.add('armed');
+      b.textContent = files.length > 1 ? `放弃 ${files.length} 个？` : '放弃？';
+      b.title = '再点一次确认放弃，6 秒后自动取消';
+      setTimeout(() => { if (b.isConnected && b.classList.contains('armed')) { b.classList.remove('armed'); b.textContent = '−'; b.title = title; } }, 6000);
+      return;
+    }
+    run(async () => {
+      const paths = files.map(f => f.path);
+      const untracked = files.filter(f => f.code === '??').length;
+      if (paths.some(p => activeKey === 'unstaged:' + p)) clearDiff();
+      await mutate('discard', paths);
+      notice(`已放弃 ${paths.length} 个文件的更改` + (untracked ? `，其中 ${untracked} 个未跟踪文件已移到废纸篓` : ''), true);
+    })();
+  });
+  return b;
+}
+function renderFiles() {
+  const s = state;
+  const box = el('files');
+  if (!s) { box.replaceChildren(); el('file-count').textContent = ''; el('changes-tools').replaceChildren(); return; }
+  const conflicts = s.files.filter(isConflict);
+  const staged = s.files.filter(hasStaged);
+  const unstaged = s.files.filter(hasUnstaged);
+  el('file-count').textContent = s.files.length ? String(s.files.length) : '';
+  const parts = [];
+  if (s.truncated) parts.push(node('p', 'empty', '改动文件过多，只显示前 3000 个。'));
+  if (conflicts.length) {
+    parts.push(groupRow('conflict', '合并冲突', conflicts, []));
+    if (!collapsed.has('conflict')) conflicts.forEach(f => parts.push(fileRow(f, 'conflict')));
+  }
+  if (staged.length) {
+    parts.push(groupRow('staged', '暂存的更改', staged,
+      [btn('−', 'icon', '全部取消暂存', run(() => mutate('unstage', staged.map(f => f.path))))]));
+    if (!collapsed.has('staged')) staged.forEach(f => parts.push(fileRow(f, 'staged')));
+  }
+  const stageAll = unstaged.length
+    ? [discardButton(unstaged, '全部放弃更改（未跟踪文件会移到废纸篓）'),
+       btn('+', 'icon', '全部暂存', run(() => mutate('stage', unstaged.map(f => f.path))))] : [];
+  // With nothing staged and no conflicts the list holds only unstaged files, so the
+  // panel title "更改" already names it: skip the sub-header and put 全部暂存 in the title row.
+  const alone = !staged.length && !conflicts.length;
+  el('changes-tools').replaceChildren(...(alone ? stageAll : []));
+  if (alone) {
+    if (unstaged.length) unstaged.forEach(f => parts.push(fileRow(f, 'unstaged')));
+    else parts.push(node('p', 'empty', '工作区没有改动'));
+  } else if (unstaged.length) {
+    parts.push(groupRow('unstaged', '更改', unstaged, stageAll));
+    if (!collapsed.has('unstaged')) unstaged.forEach(f => parts.push(fileRow(f, 'unstaged')));
+  }
+  box.replaceChildren(...parts);
+}
+function renderBranch(s) {
+  el('b-repo').textContent = s.path.split('/').at(-1);
+  el('b-repo').title = s.path;
+  const viewing = !s.branch && s.head ? '查看 ' + s.head.slice(0, 7) + '（旧版本）' : '（分离的 HEAD）';
+  setDropdown(dropdowns['branch-select'], branchItems(s), s.branch || '', s.branch || viewing);
+  el('b-up').textContent = s.upstream ? '→ ' + s.upstream : s.branch ? '无跟踪分支' : '';
+  el('b-count').textContent = s.upstream ? s.behind + '↓ ' + s.ahead + '↑' : '';
+  const back = el('back-branch'), from = !s.branch && s.detachedFrom;
+  back.hidden = !from;
+  if (from) {
+    back.textContent = '回到 ' + from.name;
+    back.title = '检出分支 ' + from.name + '（最新提交 ' + from.hash.slice(0, 7) + '），结束查看旧版本';
+  }
+}
+// Branches to switch to: local names as-is, remote ones as 'remote:<name>' (checked out as a tracking branch).
+function branchItems(s) {
+  const items = [];
+  if (!s.branch) items.push({value:'', label:'（分离的 HEAD）', group:'本地分支', disabled:true});
+  for (const b of s.branches) {
+    const badges = trackBadges(b.track);
+    if (b.elsewhere) badges.push({text:'其他工作树'});
+    items.push({
+      value:b.name, label:b.name, group:'本地分支', search:b.name + ' ' + b.upstream,
+      sub:[b.upstream ? '→ ' + b.upstream : '未跟踪远端', shortDate(b.date)].filter(Boolean).join(' · '),
+      badges, disabled:!!b.elsewhere, title:b.elsewhere ? '已在另一个工作树中检出：' + b.elsewhere : '',
+    });
+  }
+  const localNames = new Set(s.branches.map(b => b.name));
+  for (const r of s.remoteBranches) {
+    const local = r.name.split('/').slice(1).join('/');
+    if (localNames.has(local)) continue;
+    items.push({value:'remote:' + r.name, label:r.name, group:'远端分支（选中后检出为本地跟踪分支）',
+      sub:[r.author, shortDate(r.date)].filter(Boolean).join(' · ')});
+  }
+  return items;
+}
+function render(s) {
+  if (state && state.path !== s.path) { openCommits.clear(); clearDiff(); }
+  state = s;
+  renderBranch(s);
+  const index = repos.findIndex(r => r.path === s.path);
+  if (index >= 0) repos[index] = s;
+  renderRepos();
+  el('staged-summary').textContent = s.staged ? s.staged.trim().split('\n').at(-1).trim() : '暂存区为空';
+  const remoteDd = dropdowns.remote;
+  const remoteValue = s.remotes.includes(remoteDd.value) && remoteDd.repo === s.path ? remoteDd.value
+    : s.upstream && s.remotes.includes(s.remote) ? s.remote : s.remotes[0] || '';
+  remoteDd.repo = s.path;
+  setDropdown(remoteDd, s.remotes.map(r => ({value:r, label:r, sub:r === s.remote ? '当前分支跟踪的远端' : ''})),
+    remoteValue, remoteValue || '没有远端');
+  renderFiles();
+  renderMergeBar(s);
+  renderGraph();
+  syncControls();
+}
+async function load() {
+  if (el('repo').value) render(await call('status'));
+}
+
+/* ---------- commit graph ----------
+   Lanes are computed from each commit's parents (input is newest first, topological).
+   Every row draws its own small SVG: straight segments for lanes that pass through,
+   smooth curves where a branch forks off or merges in, and a dot for the commit.
+   Each lane keeps one colour from where it starts to where it ends. */
+const LANE_COLORS = ['#5aa9ff', '#f5b82e', '#e5488b', '#3ccf91', '#b48cff', '#ff8a4c', '#4fd1e0', '#e3e35a'];
+const LANE_W = 14, ROW_H = 22, DOT_R = 3.6;
+/* Which branch a commit was made on. Git does not record this, so it is inferred from the graph:
+   a lane takes its name from the branch label at its tip (local first, else remote without the
+   remote prefix) and passes it down the first-parent line; the lane a merge brings in is named
+   from the merge message ("Merge branch 'x'", "Merge pull request #1 from user/x", ...). */
+// Branch names labelled on a commit: checked-out first, then local, then remote (prefix dropped).
+function labelBranches(refs) {
+  const remotes = new Set(state?.remotes || []);
+  const head = [], local = [], remote = [];
+  for (const p of (refs || '').split(', ').map(r => r.trim())) {
+    if (!p || p === 'HEAD' || p.endsWith('/HEAD') || p.startsWith('tag: ')) continue;
+    if (p.startsWith('HEAD -> ')) head.push(p.slice(8));
+    else if (remotes.has(p.split('/')[0]) && p.includes('/')) remote.push(p.slice(p.indexOf('/') + 1));
+    else local.push(p);
+  }
+  return [...new Set([...head, ...local, ...remote])];
+}
+function mergedBranch(title) {
+  const remotes = new Set(state?.remotes || []);
+  const strip = n => remotes.has(n.split('/')[0]) && n.includes('/') ? n.slice(n.indexOf('/') + 1) : n;
+  let m = /^Merge (?:remote-tracking )?branch '([^']+)'/.exec(title || '');
+  if (m) return strip(m[1]);
+  m = /^Merge pull request #\d+ from [^/\s]+\/(\S+)/.exec(title || '');
+  if (m) return m[1];
+  m = /^Merge branch (\S+)/.exec(title || '');
+  return m ? strip(m[1].replace(/^['"]|['"]$/g, '')) : '';
+}
+const MAIN_BRANCHES = new Set(['main', 'master', 'develop', 'dev']);
+function layoutGraph(commits) {
+  const lanes = [];               // lane index -> {hash expected next, color, branch}
+  let nextColor = 0;
+  const rows = [];
+  for (const c of commits) {
+    // Lanes waiting for this commit (it may close several converging lanes).
+    const waiting = lanes.map((l, i) => l && l.hash === c.hash ? i : -1).filter(i => i >= 0);
+    let col = waiting.length ? waiting[0] : lanes.indexOf(null);
+    if (col < 0) col = lanes.length;
+    // A branch tip: no child above it in the list, so its lane starts at this dot.
+    const tip = !waiting.length;
+    if (tip) lanes[col] = {hash:c.hash, color:LANE_COLORS[nextColor++ % LANE_COLORS.length], branch:''};
+    const color = lanes[col].color;
+    // Where lanes meet (a fork point) the commit belongs to the long-lived branch: main/master
+    // first, then the checked-out branch, else the name its lane already carries. A lane with
+    // no name yet (a tip) takes it from the branch labels on this commit.
+    const names = waiting.map(i => lanes[i].branch).filter(Boolean);
+    const labels = labelBranches(c.refs);
+    const branch = [...names, ...labels].find(n => MAIN_BRANCHES.has(n))
+      || names.find(n => n === state?.branch) || lanes[col].branch || names[0] || labels[0] || '';
+    const before = lanes.map(l => l && {...l});
+    const closed = waiting.slice(1);   // other lanes that end at this commit (merge from below converging)
+    closed.forEach(i => { lanes[i] = null; });
+    // First parent continues in this lane; extra parents get (or join) lanes of their own.
+    const [first, ...others] = c.parents;
+    const outs = [];                   // lanes this commit draws a line down to
+    if (first) { lanes[col] = {hash:first, color, branch}; outs.push(col); } else lanes[col] = null;
+    const merged = mergedBranch(c.title);
+    for (const p of others) {
+      let at = lanes.findIndex(l => l && l.hash === p);
+      if (at < 0) {
+        at = lanes.indexOf(null);
+        if (at < 0) at = lanes.length;
+        lanes[at] = {hash:p, color:LANE_COLORS[nextColor++ % LANE_COLORS.length], branch:''};
+      }
+      if (!lanes[at].branch && merged) lanes[at].branch = merged;
+      outs.push(at);
+    }
+    while (lanes.length && !lanes[lanes.length - 1]) lanes.pop();
+    rows.push({commit:c, col, color, branch, before, after:lanes.map(l => l && {...l}), closed, outs, tip,
+               merge:c.parents.length > 1,
+               head:/(^|, )HEAD($| -> |,)/.test(c.refs || '')});
+  }
+  // The oldest row shown: lines stop at it instead of running off the bottom of the list.
+  if (rows.length) rows.at(-1).last = true;
+  return rows;
+}
+function svgEl(tag, attrs) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+const laneX = i => i * LANE_W + LANE_W / 2;
+// One commit row: lines from the top edge into the dot, from the dot to the bottom edge,
+// and straight pass-through lines for every other lane.
+function graphSvg(g, width, extend) {
+  const mid = ROW_H / 2;
+  const svg = svgEl('svg', {class:'graph-svg', width, height:ROW_H, viewBox:`0 0 ${width} ${ROW_H}`, 'aria-hidden':'true'});
+  const line = (d, color) => svg.append(svgEl('path', {d, stroke:color, 'stroke-width':1.6, fill:'none', 'stroke-linecap':'round'}));
+  const curve = (x1, y1, x2, y2) => `M${x1} ${y1} C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`;
+  const x = laneX(g.col);
+  // Incoming: this commit's own lane, plus lanes that converge into it.
+  g.before.forEach((l, i) => {
+    if (!l) return;
+    if (i === g.col) { if (!g.tip) line(`M${x} 0 L${x} ${mid}`, l.color); }
+    else if (g.closed.includes(i)) line(curve(laneX(i), 0, x, mid), l.color);
+  });
+  // Pass-through lanes (neither this commit's lane nor closed here).
+  g.before.forEach((l, i) => {
+    if (!l || i === g.col || g.closed.includes(i)) return;
+    const after = g.after[i];
+    if (after && after.hash === l.hash) line(`M${laneX(i)} 0 L${laneX(i)} ${g.last ? mid : ROW_H}`, l.color);
+  });
+  // Outgoing: first parent straight down, extra parents curve out to their lanes.
+  // The last row has no rows below it, so nothing goes out of it.
+  if (!g.last) g.outs.forEach((i, n) => {
+    const color = g.after[i]?.color || g.color;
+    if (i === g.col) line(`M${x} ${mid} L${x} ${ROW_H}`, color);
+    else line(curve(x, mid, laneX(i), ROW_H), n === 0 ? g.color : color);
+  });
+  if (extend) svg.dataset.extend = '1';
+  // The checked-out commit gets a larger hollow ring, merge commits a ring, others a filled dot.
+  svg.append(g.head
+    ? svgEl('circle', {cx:x, cy:mid, r:DOT_R + 1.2, fill:'#111517', stroke:g.color, 'stroke-width':2})
+    : g.merge
+    ? svgEl('circle', {cx:x, cy:mid, r:DOT_R + 0.6, fill:'#111517', stroke:g.color, 'stroke-width':1.8})
+    : svgEl('circle', {cx:x, cy:mid, r:DOT_R, fill:g.color}));
+  return svg;
+}
+// Lines continuing through an expanded commit's file list (no dot, every lane straight).
+function graphFiller(lanes, width) {
+  const svg = svgEl('svg', {class:'graph-svg graph-fill', width, height:10, viewBox:`0 0 ${width} 10`, preserveAspectRatio:'none', 'aria-hidden':'true'});
+  lanes.forEach((l, i) => { if (l) svg.append(svgEl('path', {d:`M${laneX(i)} 0 L${laneX(i)} 10`, stroke:l.color, 'stroke-width':1.6, fill:'none', 'vector-effect':'non-scaling-stroke'})); });
+  return svg;
+}
+/* Branch / tag labels on a commit row.
+   One label per branch name: a local branch absorbs remote branches with the same name at
+   the same commit (shown as a cloud icon), so "master, origin/master, gitee/master" becomes a
+   single "master ☁" label. The checked-out branch is filled with the lane colour. */
+const CLOUD = 'M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0 0 4.5 12Z';
+const TAG = 'M2 3.5v4l6 6 5.5-5.5-6-6H3.5ZM5 5.2a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z';
+function refIcon(d, filled) {
+  const svg = svgEl('svg', {class:'ref-ico', viewBox:'0 0 16 16', width:11, height:11, 'aria-hidden':'true'});
+  svg.append(svgEl('path', filled ? {d, fill:'currentColor'} : {d, fill:'none', stroke:'currentColor', 'stroke-width':1.4, 'stroke-linejoin':'round'}));
+  return svg;
+}
+function refBadges(refs, color) {
+  if (!refs) return null;
+  const remotes = new Set(state?.remotes || []);
+  const parts = refs.split(', ').map(r => r.trim()).filter(Boolean);
+  let head = '';
+  const locals = [], remoteRefs = [], tags = [];
+  for (const p of parts) {
+    if (p.startsWith('HEAD -> ')) { head = p.slice(8); locals.push(head); }
+    else if (p === 'HEAD' || p.endsWith('/HEAD')) continue;
+    else if (p.startsWith('tag: ')) tags.push(p.slice(5));
+    else if (remotes.has(p.split('/')[0]) && p.includes('/')) remoteRefs.push(p);
+    else locals.push(p);
+  }
+  const items = locals.map(name => {
+    const same = remoteRefs.filter(r => r.slice(r.indexOf('/') + 1) === name);
+    same.forEach(r => remoteRefs.splice(remoteRefs.indexOf(r), 1));
+    return {name, remotes:same, current:name === head};
+  });
+  remoteRefs.forEach(r => items.push({name:r, remotes:[r], remoteOnly:true}));
+  tags.forEach(t => items.push({name:t, tag:true}));
+  if (!items.length) return null;
+  const box = node('span', 'refs');
+  box.style.setProperty('--lane', color);
+  const shown = items.slice(0, 2);
+  for (const it of shown) {
+    const b = node('span', 'ref' + (it.current ? ' ref-current' : '') + (it.tag ? ' ref-tag' : ''));
+    if (it.tag) b.append(refIcon(TAG, false));
+    b.append(node('span', 'ref-name', it.remoteOnly ? it.name : it.name));
+    if (it.remotes?.length && !it.remoteOnly) b.append(refIcon(CLOUD, true));
+    if (it.remoteOnly) b.prepend(refIcon(CLOUD, true));
+    b.title = it.tag ? '标签 ' + it.name
+      : it.remoteOnly ? '远端分支 ' + it.name
+      : (it.current ? '当前分支 ' : '本地分支 ') + it.name + (it.remotes.length ? '\n远端也在这里：' + it.remotes.join('、') : '');
+    box.append(b);
+  }
+  if (items.length > 2) {
+    const more = node('span', 'ref ref-more', '+' + (items.length - 2));
+    more.title = items.slice(2).map(it => (it.tag ? '标签 ' : '') + it.name + (it.remotes?.length && !it.remoteOnly ? '（含 ' + it.remotes.join('、') + '）' : '')).join('\n');
+    box.append(more);
+  }
+  return box;
+}
+function renderGraph() {
+  const box = el('history');
+  const commits = state?.history || [];
+  if (!commits.length) { box.replaceChildren(node('p', 'empty', '暂无提交')); return; }
+  const layout = layoutGraph(commits);
+  graphBranch = new Map(layout.map(g => [g.commit.hash, g.branch]));
+  const maxLanes = Math.max(1, ...layout.map(g => Math.max(g.before.length, g.after.length, g.col + 1)));
+  const width = Math.min(maxLanes, 12) * LANE_W;
+  const rows = [];
+  for (const g of layout) {
+    const {hash:full, short:hash, refs, title, author} = g.commit;
+    const row = node('div', 'graph-row');
+    const rail = node('span', 'graph-rail');
+    rail.style.width = width + 'px';
+    rail.append(graphSvg(g, width));
+    row.append(rail);
+    const open = openCommits.has(full);
+    row.classList.toggle('open', open);
+    row.tabIndex = 0;
+    row.append(node('span', 'g-title', title));
+    const badges = refBadges(refs, g.color);
+    if (badges) row.append(badges);
+    const onBranch = node('span', 'g-branch', g.branch || '—');
+    onBranch.style.setProperty('--lane', g.color);
+    onBranch.title = g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支';
+    row.append(onBranch);
+    row.append(node('span', 'g-author', author));
+    const when = node('span', 'g-date', graphDate(g.commit.date));
+    when.title = g.commit.date;
+    row.append(when);
+    if (state && !state.branch && isHeadCommit(g.commit)) {
+      row.classList.add('viewing');
+      row.querySelector('.g-title').before(node('span', 'ref ref-current ref-viewing', '查看中'));
+    }
+    row.append(viewButton(g.commit), rollbackButton(g.commit));
+    row.dataset.hash = full;
+    const toggle = run(async () => {
+      if (openCommits.has(full)) openCommits.delete(full);
+      else openCommits.set(full, await detail(full));
+      hideTip();
+      renderGraph();
+    });
+    row.onclick = toggle;
+    row.onkeydown = e => { if (e.key === 'Enter') toggle(); };
+    row.onmouseenter = () => scheduleTip(row, full);
+    row.onmouseleave = () => scheduleHide();
+    rows.push(row);
+    if (open) {
+      const files = commitFiles(openCommits.get(full), row);
+      // Keep every lane drawn straight down beside the expanded file list.
+      const rail = node('span', 'graph-rail graph-rail-fill');
+      rail.style.width = width + 'px';
+      rail.append(graphFiller(g.last ? [] : g.after, width));
+      files.prepend(rail);
+      rows.push(files);
+    }
+  }
+  box.replaceChildren(...rows);
+  alignCommitFiles();
+}
+// 回滚: the work tree takes the files of this commit; HEAD stays, so the difference shows
+// up as changes and committing it adds a new commit on top.
+const isHeadCommit = c => state?.head ? c.hash === state.head : /(^|, )HEAD( ->|,|$)/.test(c.refs || '');
+// 切到此版本: check out the commit itself (detached HEAD) to look at the old code. Nothing
+// becomes a change; 回到分支 in the branch bar returns to the branch it came from.
+function viewButton(c) {
+  const head = isHeadCommit(c);
+  const b = btn('切到此版本', 'mini g-roll', head ? '当前检出的就是这个提交'
+    : '检出 ' + c.short + ' 查看当时的代码，不产生任何更改；看完点分支栏的「回到分支」', run(async () => {
+    if (state?.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再切换版本');
+    const back = state?.branch || state?.detachedFrom?.name || '';
+    if (!await ask('切到 ' + c.short + '「' + c.title + '」查看？\n'
+      + '本地代码会变成这个提交时的版本，不会产生更改，也不会改动任何分支。这时不在分支上，看完请点分支栏的「回到 '
+      + (back || '分支') + '」。', '切换')) return;
+    const result = await call('checkout_commit', {commit:c.hash});
+    clearDiff();
+    render(result);
+    notice('正在查看 ' + c.short + ' 的代码' + (back ? '，看完点「回到 ' + back + '」' : ''), true);
+  }));
+  b.disabled = head;
+  return b;
+}
+el('back-branch').onclick = () => {
+  const name = state?.detachedFrom?.name;
+  if (name) switchBranch(name);
+};
+function rollbackButton(c) {
+  const head = isHeadCommit(c);
+  const detached = !!state && !state.branch;
+  const b = btn('回滚', 'mini g-roll', head ? '当前就在这个提交，无需回滚'
+    : detached ? '正在查看旧版本，请先回到分支再回滚'
+    : '把工作区代码回到 ' + c.short + ' 的状态，多出来的改动会成为待提交的变更', run(async () => {
+    if (state?.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再回滚');
+    if (!await ask('把工作区回滚到 ' + c.short + '「' + c.title + '」？\n'
+      + '本地文件会变成这个提交时的内容，分支和提交历史不变。和当前提交的差异会显示为未暂存的更改，提交后会在 '
+      + (state?.branch || '当前位置') + ' 上新增一次提交。', '回滚')) return;
+    const result = await call('rollback', {commit:c.hash});
+    clearDiff();
+    render(result);
+    const done = result.rolledBack;
+    notice(done.files ? '已回滚到 ' + done.commit + '，产生 ' + done.files + ' 个文件的更改，确认后提交即可'
+      : done.commit + ' 的代码和当前提交一致，没有产生更改', true);
+  }));
+  b.disabled = head || detached;
+  return b;
+}
+// Indent each expanded file list to the left edge of its commit's title, so files
+// never sit left of (outdented from) the commit they belong to.
+function alignCommitFiles() {
+  for (const list of el('history').querySelectorAll('.c-files')) {
+    const row = list.previousElementSibling;
+    const title = row?.querySelector('.g-title');
+    if (!title) continue;
+    const offset = title.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    list.style.setProperty('--indent', Math.max(offset, 14) + 'px');
+  }
+}
+function commitFiles(info) {
+  const box = node('div', 'c-files');
+  if (!info.files.length) { box.append(node('p', 'empty', '这个提交没有文件改动')); return box; }
+  for (const f of info.files) {
+    const key = 'commit:' + info.hash + ':' + f.path;
+    const row = node('div', 'file' + (activeKey === key ? ' active' : ''));
+    row.tabIndex = 0;
+    row.append(node('span', 'tag ' + f.status, f.status), pathCell(f.path, f.old));
+    if (f.add !== null || f.del !== null) {
+      const stat = node('span', 'stat');
+      stat.append(node('span', 'a', '+' + (f.add ?? 0)), node('span', 'd', '−' + (f.del ?? 0)));
+      row.append(stat);
+    } else row.append(node('span', 'stat muted', '二进制'));
+    const open = run(async () => {
+      const result = await call('commit_diff', {commit:info.hash, path:f.path});
+      activeKey = key;
+      showDiff({title:f.path, sub:info.hash.slice(0, 7) + ' · ' + info.message.split('\n')[0], ...result,
+        blame:{source:'commit', commit:info.hash, path:f.path, repo:state.path}});
+      renderGraph();
+    });
+    row.onclick = open;
+    row.onkeydown = e => { if (e.key === 'Enter') open(); };
+    box.append(row);
+  }
+  return box;
+}
+async function detail(hash) {
+  const key = el('repo').value + '|' + hash;
+  if (!detailCache.has(key)) detailCache.set(key, await call('commit_detail', {commit:hash}));
+  return detailCache.get(key);
+}
+
+/* ---------- hover card ---------- */
+let tipTimer = 0, hideTimer = 0, tipFor = '';
+function scheduleTip(row, hash) {
+  clearTimeout(hideTimer); clearTimeout(tipTimer);
+  tipTimer = setTimeout(async () => {
+    try {
+      const key = el('repo').value + '|' + hash;
+      const info = detailCache.get(key) || await call('commit_detail', {commit:hash});
+      detailCache.set(key, info);
+      if (!row.isConnected || !row.matches(':hover')) return;
+      showTip(row, info);
+    } catch (_) { /* a stale hover just shows nothing */ }
+  }, 350);
+}
+function scheduleHide() {
+  clearTimeout(tipTimer);
+  // A card shown in the 差异 panel sits further away, so leave time to move the mouse onto it.
+  hideTimer = setTimeout(hideTip, 'far' in el('tip').dataset ? 600 : 180);
+}
+function hideTip() { clearTimeout(tipTimer); el('tip').style.display = 'none'; tipFor = ''; }
+// Commit graph date. The server sends local time as "YYYY-MM-DD HH:MM".
+// Today: "14:05", this year: "12-03 14:05", older: "2025-12-03". Full value is in the tooltip.
+function graphDate(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(text || '');
+  if (!m) return text || '';
+  const now = new Date(), p = n => String(n).padStart(2, '0');
+  const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  if (`${m[1]}-${m[2]}-${m[3]}` === today) return m[4];
+  if (+m[1] === now.getFullYear()) return `${m[2]}-${m[3]} ${m[4]}`;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+function relative(iso) {
+  const sec = (Date.now() - new Date(iso)) / 1000;
+  if (sec < 60) return '刚刚';
+  const steps = [[60, '分钟'], [3600, '小时'], [86400, '天'], [2592000, '个月'], [31536000, '年']];
+  let label = '';
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (sec >= steps[i][0]) { label = Math.floor(sec / steps[i][0]) + ' ' + steps[i][1] + '前'; break; }
+  }
+  return label;
+}
+function absolute(iso) {
+  const d = new Date(iso);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function showTip(row, info) {
+  const tip = el('tip');
+  tipFor = info.hash;
+  const [subject, ...rest] = info.message.split('\n');
+  const head = node('div', 't-head');
+  const who = node('span', 't-author', info.author); who.title = info.email;
+  head.append(who, node('span', '', relative(info.date) + '（' + absolute(info.date) + '）'));
+  if (info.committer && info.committer !== info.author) head.append(node('span', '', '· 提交者 ' + info.committer));
+  const parts = [head, node('div', 't-subject', subject)];
+  const body = rest.join('\n').trim();
+  if (body) parts.push(node('div', 't-body', body));
+  const stat = node('div', 't-stat');
+  stat.append(`已更改 ${info.files.length} 个文件，`, node('span', 'a', `${info.additions} 行插入(+)`), '，', node('span', 'd', `${info.deletions} 行删除(−)`));
+  parts.push(stat);
+  const foot = node('div', 't-foot');
+  foot.append(node('span', '', info.hash.slice(0, 7)));
+  foot.append(btn('复制', 'mini', '复制完整提交哈希', () => navigator.clipboard?.writeText(info.hash).then(() => notice('已复制 ' + info.hash.slice(0, 7), true))));
+  if (info.web) {
+    const link = node('a', '', '在 GitHub 上打开'); link.href = info.web; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    foot.append(link);
+  }
+  if (info.parents.length > 1) foot.append(node('span', 'muted', '合并提交 · 差异相对第一个父提交'));
+  parts.push(foot);
+  tip.replaceChildren(...parts);
+  tip.style.display = 'block';
+  const r = row.getBoundingClientRect();
+  const card = el('history').closest('section').getBoundingClientRect();
+  // Wide layout: the 差异 panel is its own column right of the graph. Show the card there,
+  // level with the hovered row (it follows the mouse down the list), kept inside the panel
+  // and the window, so it never covers the commit list.
+  const diff = el('diff-panel').getBoundingClientRect();
+  tip.style.width = '';
+  if (diff.left >= card.right - 1 && diff.width >= 260) {
+    tip.style.width = Math.min(560, diff.width - 20) + 'px';
+    tip.style.left = (diff.left + 10) + 'px';
+    const h = tip.offsetHeight;
+    const minTop = Math.max(10, diff.top + 6);
+    const maxTop = innerHeight - h - 10;   // the diff panel may be short (no file open)
+    tip.style.top = Math.max(minTop, Math.min(r.top - 8, maxTop)) + 'px';
+    tip.dataset.far = '';
+    return;
+  }
+  delete tip.dataset.far;
+  // Otherwise place the card above the whole commit-graph card so it never covers the
+  // commit list. When there is not enough room above it, fall back to beside the hovered row.
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let left = Math.max(10, Math.min(card.left, innerWidth - w - 10));
+  let top = card.top - h - 6;
+  if (top < 10) {
+    left = Math.min(r.right + 8, innerWidth - w - 10);
+    if (left < r.left + 40) left = Math.max(10, r.left + 40);
+    top = Math.min(Math.max(10, r.top - 8), innerHeight - h - 10);
+  }
+  tip.style.left = left + 'px'; tip.style.top = top + 'px';
+}
+el('tip').onmouseenter = () => clearTimeout(hideTimer);
+el('tip').onmouseleave = scheduleHide;
+el('history').addEventListener('scroll', hideTip);
+
+/* ---------- diff viewer ---------- */
+/* ---------- line blame (click a line in the diff, like GitLens) ----------
+   Clicking a code line asks the server who last changed it (git blame on the version shown on
+   that side) and writes "作者，时间 · 分支 · 描述" at the end of the line; hovering it shows the
+   full message. Clicking the line again, or Esc, hides it. */
+const blameCache = new Map();
+let blameToken = 0;
+function blameText(b) {
+  if (b.uncommitted) return b.staged ? '已暂存，尚未提交' : '尚未提交的改动';
+  return [b.author + '，' + relative(b.ts), b.branch, b.summary].filter(Boolean).join(' · ');
+}
+function blameTitle(b) {
+  if (b.uncommitted) return b.staged ? '这一行在暂存区里，还没有提交' : '这一行是工作区里还没有提交的改动';
+  return [`${b.author}${b.email ? ' <' + b.email + '>' : ''}`, absolute(b.ts) + '（' + relative(b.ts) + '）',
+    '分支：' + (b.branch || '未知'), '提交：' + b.hash.slice(0, 7), '', b.message].join('\n');
+}
+function clearBlame() {
+  blameToken++;
+  el('diff-view').querySelectorAll('.blame').forEach(x => x.remove());
+  el('diff-view').querySelectorAll('tr.blame-on').forEach(x => x.classList.remove('blame-on'));
+}
+el('diff-view').addEventListener('click', async e => {
+  const ctx = lastDiff?.blame;
+  const tr = e.target.closest('table.diff:not(.cf-table) tr');
+  if (!ctx || !tr || tr.classList.contains('hunk') || e.target.closest('.blame')) return;
+  if (getSelection().toString()) return;  // selecting text, not asking for blame
+  const split = tr.closest('table').classList.contains('split');
+  const cell = e.target.closest('td');
+  let side;
+  if (split) side = [...tr.cells].indexOf(cell) < 2 ? 'old' : 'new';
+  else side = tr.dataset.new ? 'new' : 'old';
+  const line = +tr.dataset[side];
+  if (!line) return;
+  const target = split ? tr.cells[side === 'old' ? 1 : 3] : tr.cells[2];
+  const again = tr.classList.contains('blame-on') && target.querySelector('.blame');
+  clearBlame();
+  if (again) return;
+  const token = blameToken;
+  tr.classList.add('blame-on');
+  const tag = node('span', 'blame loading', '正在读取提交信息…');
+  target.append(tag);
+  const key = JSON.stringify([ctx, side, line]);
+  try {
+    let b = blameCache.get(key);
+    if (!b) {
+      b = await call('blame', {...ctx, side, line});
+      // Uncommitted lines change as you edit, so only cache committed answers.
+      if (!b.uncommitted) blameCache.set(key, b);
+    }
+    if (token !== blameToken || !tag.isConnected) return;
+    if (!b.uncommitted) b = {...b, branch:graphBranch.get(b.hash) || b.branch};
+    tag.classList.remove('loading');
+    tag.classList.toggle('pending', !!b.uncommitted);
+    tag.textContent = blameText(b);
+    tag.title = blameTitle(b);
+  } catch (err) {
+    if (token !== blameToken || !tag.isConnected) return;
+    tag.classList.remove('loading');
+    tag.textContent = err.message;
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && el('diff-view').querySelector('.blame')) clearBlame(); });
+function clearDiff() {
+  lastDiff = null; activeKey = '';
+  el('diff-title').textContent = '差异';
+  el('diff-sub').textContent = '';
+  el('diff-view').replaceChildren(node('div', 'placeholder', '点击左侧的文件查看差异。'));
+  hideMap();
+}
+function hideMap() { el('diff-map').hidden = true; el('diff-box').classList.remove('has-map'); }
+function parsePatch(text) {
+  const hunks = [];
+  let cur = null;
+  for (const line of text.split('\n')) {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (m) { cur = {header:line, oldN:+m[1], newN:+m[2], lines:[]}; hunks.push(cur); continue; }
+    if (!cur) continue;
+    if (line.startsWith('\\')) continue;
+    const t = line[0];
+    if (t === '+' || t === '-' || t === ' ') cur.lines.push([t, line.slice(1)]);
+    else if (line === '') cur.lines.push([' ', '']);
+  }
+  // A trailing empty line from the split is not part of the hunk.
+  for (const h of hunks) {
+    const last = h.lines.at(-1);
+    if (last && last[0] === ' ' && last[1] === '' && h === hunks.at(-1)) h.lines.pop();
+  }
+  return hunks;
+}
+function td(className, text) { const c = node('td', className); c.textContent = text; return c; }
+// table-layout:fixed sizes columns from the first row, which is a full-width hunk header,
+// so the widths must come from a colgroup.
+function cols(table, spec) {
+  const group = node('colgroup');
+  for (const w of spec) { const c = node('col'); if (w) c.style.width = w; group.append(c); }
+  table.append(group);
+}
+/* ---------- syntax colours (VS Code Dark+) ----------
+   A small line-by-line tokenizer, enough for reading diffs: comments, strings, numbers,
+   keywords, function calls, types, JSON/YAML keys, CSS properties, HTML/Vue tags and attributes.
+   What is still open at the end of a line (a block comment, a multi-line string, a tag spanning
+   several lines, the <script>/<style> part of a .vue file) is kept in a small state object, one
+   per side of the diff. Each hunk starts fresh, with a guess for JSDoc lines cut off at the top. */
+const escHtml = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]));
+const SYNTAX = (() => {
+  const W = s => new Set(s.split(/\s+/).filter(Boolean));
+  const CTRL = W('if else for while do switch case default break continue return throw try catch finally await yield goto elif except raise when match loop guard then fi esac done unless until rescue ensure import export from as');
+  const cLike = (kw, extra = {}) => ({line:['//'], block:['/*', '*/'], quotes:'"\'', types:true, kw:W(kw), consts:W('true false null nil nullptr NULL this self super'), ...extra});
+  const L = {
+    js:{line:['//'], block:['/*', '*/'], quotes:'"\'', multi:'`', regex:true, vars:true, types:true,
+        kw:W('var let const function class extends new delete typeof instanceof in of void import export from as async get set static enum interface type implements private public protected readonly declare namespace module keyof infer abstract satisfies is debugger with'),
+        consts:W('true false null undefined NaN Infinity this super')},
+    json:{json:true, line:['//'], block:['/*', '*/'], quotes:'"', consts:W('true false null')},
+    css:{css:true, line:[], block:['/*', '*/'], quotes:'"\''},
+    scss:{css:true, line:['//'], block:['/*', '*/'], quotes:'"\''},
+    py:{line:['#'], quotes:'"\'', triple:true, deco:true, types:true,
+        kw:W('def class lambda import from as with pass global nonlocal assert del in is not and or async print'), consts:W('True False None self cls')},
+    sh:{line:['#'], quotes:'"\'', dollar:true, kw:W('in function local export declare readonly unset source alias echo cd exit set'), consts:W('true false')},
+    yaml:{line:['#'], quotes:'"\'', yaml:true, consts:W('true false null yes no on off')},
+    toml:{line:['#'], quotes:'"\'', toml:true, consts:W('true false')},
+    go:cLike('package import func var const type struct interface map chan go defer select range fallthrough'),
+    java:cLike('class interface enum extends implements new public private protected static final abstract native synchronized transient volatile import package void instanceof throws var record sealed permits using namespace readonly override virtual async event delegate'),
+    c:cLike('auto char const double enum extern float inline int long register short signed sizeof static struct typedef union unsigned void volatile class namespace template typename public private protected virtual override using new delete operator friend bool include define ifdef ifndef endif pragma'),
+    rs:cLike('fn let mut pub use mod struct enum impl trait where as crate move ref dyn unsafe extern type const static in async'),
+    kt:cLike('fun val var class object interface data sealed open override private public internal protected companion import package is in as by init typealias suspend'),
+    swift:cLike('func let var class struct enum protocol extension import init deinit static public private internal fileprivate open in as is inout where some any override mutating'),
+    php:cLike('function class public private protected static new echo namespace use extends implements array fn require include', {line:['//', '#'], dollar:true}),
+    rb:{line:['#'], quotes:'"\'', types:true, kw:W('def class module end do begin yield require attr_accessor include extend lambda proc in and or not'), consts:W('true false nil self')},
+    sql:{line:['--'], block:['/*', '*/'], quotes:'\'"', nocase:true,
+         kw:W('select from where and or not insert into values update set delete create table alter drop index view join left right inner outer on as group by order having limit offset union all distinct case when then else end is null like in exists primary key foreign references default begin commit rollback with returning asc desc')},
+    md:{md:true}, markup:{markup:true}, vue:{vue:true},
+  };
+  const EXT = {js:'js', jsx:'js', mjs:'js', cjs:'js', ts:'js', tsx:'js', mts:'js', cts:'js', json:'json', jsonc:'json', json5:'json',
+    css:'css', scss:'scss', less:'scss', sass:'scss', styl:'scss', py:'py', sh:'sh', bash:'sh', zsh:'sh', env:'sh', yml:'yaml', yaml:'yaml', toml:'toml', ini:'toml',
+    md:'md', markdown:'md', go:'go', java:'java', cs:'java', c:'c', h:'c', cc:'c', cpp:'c', hpp:'c', m:'c', rs:'rs', kt:'kt', kts:'kt',
+    swift:'swift', php:'php', rb:'rb', sql:'sql', html:'markup', htm:'markup', xml:'markup', svg:'markup', vue:'vue', svelte:'vue'};
+  const NAMES = {dockerfile:'sh', makefile:'sh', '.gitignore':'sh', '.npmrc':'sh', '.editorconfig':'toml', '.env':'sh'};
+  const ID = /[\p{L}_$][\p{L}\p{N}_$]*/uy, NUM = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)[a-zA-Z%]*/y;
+  const span = (cls, s) => cls ? `<span class="hl-${cls}">${escHtml(s)}</span>` : escHtml(s);
+  const nextChar = (t, j) => { while (t[j] === ' ' || t[j] === '\t') j++; return t[j] || ''; };
+
+  // HTML / XML / Vue template: comments, tags, attributes and their values. st.tag: inside <tag ...>.
+  function markup(t, st) {
+    let h = '', i = 0;
+    if (st.open) { const e = t.indexOf(st.open.end); if (e < 0) return span('com', t); h += span('com', t.slice(0, e + 3)); i = e + 3; st.open = null; }
+    while (i < t.length) {
+      if (st.tag) {
+        const c = t[i];
+        if (c === '>' || t.startsWith('/>', i)) { const s = c === '>' ? '>' : '/>'; h += span('punc', s); i += s.length; st.tag = false; continue; }
+        if (c === '"' || c === "'") { let j = t.indexOf(c, i + 1); j = j < 0 ? t.length : j + 1; h += span('str', t.slice(i, j)); i = j; continue; }
+        const m = /[^\s=>"'/]+/y; m.lastIndex = i; const a = m.exec(t);
+        if (a) { h += span('attr', a[0]); i += a[0].length; continue; }
+        h += escHtml(c); i++; continue;
+      }
+      if (t.startsWith('<!--', i)) { const e = t.indexOf('-->', i + 4); if (e < 0) { st.open = {end:'-->'}; return h + span('com', t.slice(i)); } h += span('com', t.slice(i, e + 3)); i = e + 3; continue; }
+      const tag = /<\/?([A-Za-z][\w:.-]*)/y; tag.lastIndex = i; const m = tag.exec(t);
+      if (m) { h += span('punc', m[0].slice(0, m[0].length - m[1].length)) + span('tag', m[1]); i += m[0].length; st.tag = true; continue; }
+      const text = /[^<]+/y; text.lastIndex = i; const x = text.exec(t);
+      if (x) { h += escHtml(x[0]); i += x[0].length; } else { h += escHtml(t[i]); i++; }
+    }
+    return h;
+  }
+  function markdown(t, st) {
+    if (/^\s*(```|~~~)/.test(t)) { st.fence = !st.fence; return span('punc', t); }
+    if (st.fence) return span('str', t);
+    if (/^\s{0,3}#{1,6}\s/.test(t)) return span('h', t);
+    let h = '', rest = t;
+    const lead = /^(\s*(?:[-*+]|\d+[.)]|>)\s+)/.exec(rest);
+    if (lead) { h += span('ctl', lead[1]); rest = rest.slice(lead[1].length); }
+    return h + escHtml(rest).replace(/`[^`]+`/g, s => `<span class="hl-str">${s}</span>`)
+      .replace(/\*\*[^*]+\*\*/g, s => `<span class="hl-b">${s}</span>`)
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (s, a, b) => `[<span class="hl-var">${a}</span>](<span class="hl-str">${b}</span>)`);
+  }
+  // Everything else: one pass over the line with the language's comment / string rules.
+  function code(t, st, lang) {
+    let h = '', i = 0, prev = '';
+    const n = t.length;
+    if (st.open) {
+      const e = t.indexOf(st.open.end);
+      if (e < 0) return span(st.open.cls, t);
+      h += span(st.open.cls, t.slice(0, e + st.open.end.length)); i = e + st.open.end.length; st.open = null; prev = 'v';
+    } else if (lang.block?.[0] === '/*' && /^\s*\*(?:\s|\/|$)/.test(t)) {
+      // A " * ..." line of a doc comment whose opening /** is above this hunk.
+      const e = t.indexOf('*/');
+      if (e < 0) return span('com', t);
+      h += span('com', t.slice(0, e + 2)); i = e + 2;
+    }
+    // CSS: inside a rule's braces, "prop: value;" colours the property and the value. Text before
+    // a "{" on the line, or a line ending in "," (selector list), is a selector. st.depth counts braces.
+    const selAhead = from => t.slice(from).includes('{') || /,\s*$/.test(t);
+    let decl = lang.css && (st.depth || 0) > 0 && !selAhead(0);
+    let afterColon = false;
+    while (i < n) {
+      const c = t[i];
+      if (c === ' ' || c === '\t') { let j = i; while (t[j] === ' ' || t[j] === '\t') j++; h += t.slice(i, j); i = j; continue; }
+      if (lang.line?.some(m => t.startsWith(m, i)) && !(c === '#' && lang.dollar && i > 0 && !/\s/.test(t[i - 1]))) { h += span('com', t.slice(i)); break; }
+      if (lang.block && t.startsWith(lang.block[0], i)) {
+        const e = t.indexOf(lang.block[1], i + 2);
+        if (e < 0) { st.open = {end:lang.block[1], cls:'com'}; h += span('com', t.slice(i)); break; }
+        h += span('com', t.slice(i, e + 2)); i = e + 2; continue;
+      }
+      if (lang.triple && (t.startsWith('"""', i) || t.startsWith("'''", i))) {
+        const q = t.slice(i, i + 3), e = t.indexOf(q, i + 3);
+        if (e < 0) { st.open = {end:q, cls:'str'}; h += span('str', t.slice(i)); break; }
+        h += span('str', t.slice(i, e + 3)); i = e + 3; prev = 'v'; continue;
+      }
+      if (lang.quotes?.includes(c) || lang.multi === c) {
+        let j = i + 1;
+        while (j < n && t[j] !== c) j += t[j] === '\\' ? 2 : 1;
+        if (j >= n && lang.multi === c) { st.open = {end:c, cls:'str'}; h += span('str', t.slice(i)); break; }
+        const end = Math.min(j + 1, n);
+        const key = (lang.json || lang.yaml) && nextChar(t, end) === ':';
+        h += span(key ? 'key' : 'str', t.slice(i, end)); i = end; prev = 'v'; continue;
+      }
+      if (lang.regex && c === '/' && prev !== 'v') {
+        let j = i + 1, inClass = false;
+        while (j < n) { const d = t[j]; if (d === '\\') { j += 2; continue; } if (d === '[') inClass = true; else if (d === ']') inClass = false; else if (d === '/' && !inClass) break; j++; }
+        if (j < n && j > i + 1) { j++; while (/[a-z]/.test(t[j] || '')) j++; h += span('re', t.slice(i, j)); i = j; prev = 'v'; continue; }
+      }
+      if (lang.dollar && c === '$') {
+        const m = /\$(?:\{[^}]*\}|[\w@#?*!$-]+)/y; m.lastIndex = i; const v = m.exec(t);
+        if (v) { h += span('var', v[0]); i += v[0].length; prev = 'v'; continue; }
+      }
+      if (lang.css) {
+        if (c === '#' && !decl) { const m = /#[\w-]+/y; m.lastIndex = i; const v = m.exec(t); if (v) { h += span('sel', v[0]); i += v[0].length; continue; } }
+        if (c === '#' && decl) { const m = /#[\da-fA-F]{3,8}\b/y; m.lastIndex = i; const v = m.exec(t); if (v) { h += span('str', v[0]); i += v[0].length; continue; } }
+        if (c === '@') { const m = /@[\w-]+/y; m.lastIndex = i; const v = m.exec(t); h += span('ctl', v[0]); i += v[0].length; continue; }
+        if (c === '.' && !decl && /[\w-]/.test(t[i + 1] || '')) { const m = /\.[\w-]+/y; m.lastIndex = i; const v = m.exec(t); h += span('sel', v[0]); i += v[0].length; continue; }
+        if (c === ':' && decl && !afterColon) { afterColon = true; h += ':'; i++; continue; }
+        if (c === '!' && t.startsWith('!important', i)) { h += span('kw', '!important'); i += 10; continue; }
+        if (c === '{') { st.depth = (st.depth || 0) + 1; decl = true; afterColon = false; h += '{'; i++; continue; }
+        if (c === '}') { st.depth = Math.max(0, (st.depth || 0) - 1); decl = st.depth > 0 && !selAhead(i + 1); afterColon = false; h += '}'; i++; continue; }
+        if (c === ';') { afterColon = false; h += ';'; i++; continue; }
+      }
+      if (/\d/.test(c) || (c === '.' && /\d/.test(t[i + 1] || ''))) {
+        NUM.lastIndex = i; const m = NUM.exec(t);
+        if (m) { h += span('num', m[0]); i += m[0].length; prev = 'v'; continue; }
+      }
+      let word = '';
+      if (lang.css) { const r = /-?[A-Za-z_][\w-]*/y; r.lastIndex = i; word = r.exec(t)?.[0] || ''; }
+      else { ID.lastIndex = i; word = ID.exec(t)?.[0] || ''; }
+      if (word) {
+        const w = lang.nocase ? word.toLowerCase() : word;
+        const after = nextChar(t, i + word.length);
+        let cls = '';
+        if (lang.css) cls = !decl ? (/^[a-z]+$/.test(word) ? 'tag' : 'sel') : !afterColon ? 'key' : after === '(' ? 'fn' : 'str';
+        else if ((lang.yaml && after === ':' && /^\s*(?:-\s+)?$/.test(t.slice(0, i))) || (lang.toml && after === '=' && /^\s*$/.test(t.slice(0, i)))) cls = 'key';
+        else if (lang.kw && CTRL.has(w)) cls = 'ctl';
+        else if (lang.kw?.has(w)) cls = 'kw';
+        else if (lang.consts?.has(w)) cls = 'kw';
+        else if (lang.deco && t[i - 1] === '@') cls = 'fn';
+        else if (after === '(' && !lang.json && !lang.yaml) cls = 'fn';
+        else if (lang.types && /^[A-Z][a-z0-9]/.test(word)) cls = 'type';
+        else if (lang.vars) cls = 'var';
+        h += span(cls, word); i += word.length;
+        prev = cls === 'ctl' || cls === 'kw' && !lang.consts?.has(w) ? 'k' : 'v';
+        continue;
+      }
+      h += escHtml(c); i++;
+      prev = /[)\]}]/.test(c) ? 'v' : 'o';
+    }
+    return h;
+  }
+  // .vue / .svelte: <template> is markup, <script> is JS, <style> is CSS. Unknown at the top of
+  // a hunk: a line starting with "<" is markup, anything else is taken as script.
+  function vue(t, st) {
+    const open = /^\s*<(script|style)\b/.exec(t), close = /^\s*<\/(script|style)>/.test(t);
+    if (open || close) { const h = markup(t, st); st.tag = false; st.sub = close || new RegExp('</' + open[1] + '>').test(t) ? 'markup' : open[1] === 'script' ? 'js' : 'scss'; return h; }
+    if (/^\s*<\/?template\b/.test(t)) { st.sub = 'markup'; return markup(t, st); }
+    const sub = st.sub || (st.tag || /^\s*</.test(t) ? 'markup' : 'js');
+    return sub === 'markup' ? markup(t, st) : code(t, st, L[sub]);
+  }
+  return path => {
+    const name = (path || '').split('/').at(-1).toLowerCase();
+    const key = NAMES[name] || EXT[name.includes('.') ? name.split('.').at(-1) : ''] || (name.startsWith('.env') ? 'sh' : '');
+    const lang = L[key];
+    if (!lang) return null;
+    const fn = lang.md ? markdown : lang.markup ? markup : lang.vue ? vue : (t, st) => code(t, st, lang);
+    // Very long lines (minified files) are shown as plain text.
+    return {start:() => ({}), line:(t, st) => t.length > 2000 ? escHtml(t) : fn(t, st)};
+  };
+})();
+// Highlighter for one diff, or plain escaping when the language is unknown / the diff is huge.
+function painter(path, lines) {
+  const H = lines > 30000 ? null : SYNTAX(path);
+  return {start:() => H ? H.start() : null, line:(t, st) => H ? H.line(t, st) : escHtml(t)};
+}
+function codeTd(className, html) { const c = node('td', className); c.innerHTML = html; return c; }
+function renderSplit(hunks, P) {
+  const table = node('table', 'diff split');
+  cols(table, ['46px', '', '46px', '']);
+  for (const h of hunks) {
+    const hr = node('tr', 'hunk'); const c = td('', h.header); c.colSpan = 4; hr.append(c); table.append(hr);
+    let o = h.oldN, n = h.newN, i = 0;
+    const so = P.start(), sn = P.start();
+    while (i < h.lines.length) {
+      if (h.lines[i][0] === ' ') {
+        const tr = node('tr');
+        tr.dataset.old = o; tr.dataset.new = n;
+        tr.append(td('n', o++), codeTd('code l', P.line(h.lines[i][1], so)), td('n', n++), codeTd('code', P.line(h.lines[i][1], sn)));
+        table.append(tr); i++; continue;
+      }
+      const dels = [], adds = [];
+      while (i < h.lines.length && h.lines[i][0] === '-') dels.push(h.lines[i++][1]);
+      while (i < h.lines.length && h.lines[i][0] === '+') adds.push(h.lines[i++][1]);
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
+        const tr = node('tr');
+        if (k < dels.length) tr.dataset.old = o;
+        if (k < adds.length) tr.dataset.new = n;
+        if (k < dels.length) tr.append(td('n del', o++), codeTd('code l del', P.line(dels[k], so)));
+        else tr.append(td('n blank', ''), td('code l blank', ''));
+        if (k < adds.length) tr.append(td('n add', n++), codeTd('code add', P.line(adds[k], sn)));
+        else tr.append(td('n blank', ''), td('code blank', ''));
+        table.append(tr);
+      }
+    }
+  }
+  return table;
+}
+function renderUnified(hunks, P) {
+  const table = node('table', 'diff');
+  cols(table, ['46px', '46px', '']);
+  for (const h of hunks) {
+    const hr = node('tr', 'hunk'); const c = td('', h.header); c.colSpan = 3; hr.append(c); table.append(hr);
+    let o = h.oldN, n = h.newN;
+    const so = P.start(), sn = P.start();
+    for (const [t, text] of h.lines) {
+      const tr = node('tr');
+      if (t !== '+') tr.dataset.old = o;
+      if (t !== '-') tr.dataset.new = n;
+      // Context lines advance both sides' state; the right (new) side is the one shown.
+      if (t === ' ') { P.line(text, so); tr.append(td('n', o++), td('n', n++), codeTd('code', ' ' + P.line(text, sn))); }
+      else if (t === '-') tr.append(td('n del', o++), td('n del', ''), codeTd('code del', '-' + P.line(text, so)));
+      else tr.append(td('n add', ''), td('n add', n++), codeTd('code add', '+' + P.line(text, sn)));
+      table.append(tr);
+    }
+  }
+  return table;
+}
+function showDiff(d) {
+  lastDiff = d;
+  el('diff-title').textContent = d.title;
+  el('diff-title').title = d.title;
+  el('diff-sub').textContent = d.sub ? '  ' + d.sub : '';
+  drawDiff();
+}
+function drawDiff() {
+  const view = el('diff-view');
+  const d = lastDiff;
+  if (!d) return;
+  hideMap();
+  if (d.conflict) { view.replaceChildren(drawConflict(d.conflict)); drawMap(); return; }
+  const parts = [];
+  if (d.partial) parts.push(node('div', 'diff-note', '差异过大，只显示部分内容（上下文已缩减）。'));
+  if (d.tooLarge) { view.replaceChildren(node('div', 'placeholder', '文件过大，不显示内容。')); return; }
+  if (d.binary) { view.replaceChildren(node('div', 'placeholder', '二进制文件，无法显示文本差异。')); return; }
+  const hunks = parsePatch(d.patch || '');
+  if (!hunks.length) {
+    const meta = (d.patch || '').split('\n').filter(l => /^(old mode|new mode|similarity|rename|copy)/.test(l)).join('\n');
+    view.replaceChildren(node('div', 'placeholder', meta ? '只有元数据变更：\n' + meta : '没有可显示的文本差异。'));
+    return;
+  }
+  const P = painter(d.title, hunks.reduce((a, h) => a + h.lines.length, 0));
+  parts.push(diffMode === 'split' ? renderSplit(hunks, P) : renderUnified(hunks, P));
+  view.replaceChildren(...parts);
+  view.scrollTop = 0;
+  drawMap();
+}
+
+/* ---------- overview ruler (缩略滚动) ---------- */
+// Markers for every added/removed row across the whole diff, plus a thumb for the visible area.
+// In split view deletions sit on the left half and additions on the right half, like VS Code.
+const MAP_COLORS = {del:'#c9545a', add:'#4caf62', hunk:'#4a6f9a', ours:'#4caf62', theirs:'#4a8fd9'};
+const mapCanvas = node('canvas');
+el('diff-map').prepend(mapCanvas);
+let mapMarks = [];  // [{top, height, kind, side}] in content pixels
+function collectMarks() {
+  const view = el('diff-view'), table = view.querySelector('table.diff');
+  if (!table) return [];
+  const base = view.getBoundingClientRect().top - view.scrollTop;
+  const split = table.classList.contains('split');
+  const marks = [];
+  for (const tr of table.rows) {
+    const kinds = tr.classList.contains('hunk') || tr.classList.contains('cf-head') ? [['hunk', 'all']]
+      : tr.classList.contains('cf-ours') ? [['ours', 'all']] : tr.classList.contains('cf-theirs') ? [['theirs', 'all']]
+      : split ? [tr.cells[1]?.classList.contains('del') && ['del', 'left'], tr.cells[3]?.classList.contains('add') && ['add', 'right']].filter(Boolean)
+      : tr.cells[2]?.classList.contains('del') ? [['del', 'all']] : tr.cells[2]?.classList.contains('add') ? [['add', 'all']] : [];
+    if (!kinds.length) continue;
+    const r = tr.getBoundingClientRect();
+    for (const [kind, side] of kinds) {
+      const last = marks.at(-1);
+      // Merge touching rows of the same kind so a long block is one rectangle.
+      if (last && last.kind === kind && last.side === side && Math.abs(last.top + last.height - (r.top - base)) < 1) last.height += r.height;
+      else marks.push({top:r.top - base, height:r.height, kind, side});
+    }
+  }
+  return marks;
+}
+function paintMap() {
+  const view = el('diff-view'), map = el('diff-map');
+  if (map.hidden) return;
+  const w = map.clientWidth, h = map.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (mapCanvas.width !== Math.round(w * dpr) || mapCanvas.height !== Math.round(h * dpr)) {
+    mapCanvas.width = Math.round(w * dpr); mapCanvas.height = Math.round(h * dpr);
+  }
+  const ctx = mapCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const scale = h / Math.max(view.scrollHeight, 1);
+  for (const m of mapMarks) {
+    const x = m.side === 'right' ? w / 2 : 0, width = m.side === 'all' ? w : w / 2;
+    ctx.fillStyle = MAP_COLORS[m.kind];
+    if (m.kind === 'hunk') ctx.fillRect(0, Math.floor(m.top * scale), w, 1);
+    else ctx.fillRect(x, m.top * scale, width, Math.max(m.height * scale, 2));
+  }
+  placeThumb();
+}
+function placeThumb() {
+  const view = el('diff-view'), thumb = el('diff-map').querySelector('.thumb');
+  const h = el('diff-map').clientHeight, total = view.scrollHeight;
+  if (total <= view.clientHeight + 1) { thumb.hidden = true; return; }
+  thumb.hidden = false;
+  const size = Math.max(view.clientHeight / total * h, 16);
+  const top = view.scrollTop / (total - view.clientHeight) * (h - size);
+  thumb.style.top = top + 'px'; thumb.style.height = size + 'px';
+}
+function drawMap() {
+  const box = el('diff-box'), map = el('diff-map');
+  const has = !!el('diff-view').querySelector('table.diff');
+  map.hidden = !has; box.classList.toggle('has-map', has);
+  mapMarks = has ? collectMarks() : [];
+  paintMap();
+}
+let mapFrame = 0;
+function redrawMapSoon() { if (!mapFrame) mapFrame = requestAnimationFrame(() => { mapFrame = 0; drawMap(); }); }
+el('diff-view').addEventListener('scroll', placeThumb, {passive:true});
+// Line wrapping changes row heights when the panel width changes, so re-measure on resize.
+new ResizeObserver(redrawMapSoon).observe(el('diff-view'));
+// Click jumps there (the visible area is centred on the point); dragging scrolls continuously.
+el('diff-map').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const map = el('diff-map'), view = el('diff-view'), thumb = map.querySelector('.thumb');
+  const rect = map.getBoundingClientRect();
+  const thumbRect = thumb.getBoundingClientRect();
+  const onThumb = !thumb.hidden && e.clientY >= thumbRect.top && e.clientY <= thumbRect.bottom;
+  const grab = onThumb ? e.clientY - thumbRect.top : thumbRect.height / 2;
+  const scrollTo = y => {
+    const range = rect.height - thumbRect.height;
+    const ratio = range > 0 ? Math.min(Math.max((y - rect.top - grab) / range, 0), 1) : 0;
+    view.scrollTop = ratio * (view.scrollHeight - view.clientHeight);
+  };
+  e.preventDefault();
+  map.setPointerCapture(e.pointerId);
+  map.classList.add('dragging');
+  if (!onThumb) scrollTo(e.clientY);
+  const move = ev => scrollTo(ev.clientY);
+  const up = () => { map.classList.remove('dragging'); map.removeEventListener('pointermove', move); map.removeEventListener('pointerup', up); map.removeEventListener('pointercancel', up); };
+  map.addEventListener('pointermove', move);
+  map.addEventListener('pointerup', up);
+  map.addEventListener('pointercancel', up);
+});
+// Wheel over the ruler scrolls the diff.
+el('diff-map').addEventListener('wheel', e => { el('diff-view').scrollTop += e.deltaY; e.preventDefault(); }, {passive:false});
+setMode(diffMode);
+function setMode(mode, remember = false) {
+  diffMode = mode;
+  if (remember) prefs.setItem('gp-diff-view', mode);
+  el('mode-split').setAttribute('aria-pressed', String(mode === 'split'));
+  el('mode-unified').setAttribute('aria-pressed', String(mode === 'unified'));
+  drawDiff();
+}
+el('mode-split').onclick = () => setMode('split', true);
+el('mode-unified').onclick = () => setMode('unified', true);
+prefs.removeItem('gp-diff-mode');
+
+/* ---------- repositories ---------- */
+/* ---------- per-repository quick actions ----------
+   Each row in the repository list has 检查更新 / 拉取 / 推送 / 升级版本号. They run in the
+   background for that repository only (one at a time per repository), with a spinner on
+   the button. The header's 全部… buttons run the same actions on every listed repository. */
+const repoTasks = new Map();   // repo path -> action key
+const armedRepo = {key:'', timer:0};
+const REPO_ACTIONS = [
+  {key:'fetch', label:'检查更新', op:'repo_fetch', batch:true,
+   title:'检查更新（git fetch）：从所有远端下载最新的提交和分支信息，只更新远端分支记录，不改本地分支和工作区'},
+  {key:'sync', label:'拉取', op:'repo_sync', batch:true,
+   title:'拉取：检查当前分支跟踪的远端有没有更新，并把当前分支快进到远端（只快进，分叉或会覆盖未提交改动时拒绝）'},
+  {key:'push', label:'全自动推送', batchLabel:'全部推送', op:'repo_push', confirm:true, batch:true,
+   title:'全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送当前分支到它跟踪的远端（没有就推到 origin）。AI 生成会通过 Kiro Proxy 发送暂存区差异'},
+  {key:'bump', label:'升级版本号', op:'bump_version', confirm:true,
+   title:'升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）'},
+];
+function repoActionMessage(key, r) {
+  const name = r.path.split('/').at(-1);
+  if (key === 'fetch') {
+    return r.upstream ? `${name}：已检查更新，${r.branch} 落后 ${r.behind}、领先 ${r.ahead}` : `${name}：已检查更新`;
+  }
+  if (key === 'sync') {
+    const s = r.synced;
+    return s.behind ? `${name}：拉取完成，${s.branch} 已快进 ${s.behind} 个提交` : `${name}：${s.branch} 已是最新`;
+  }
+  if (key === 'push') {
+    const p = r.pushed[0];
+    const head = r.committed ? `${name}：已提交「${r.committed.message}」（${r.committed.files} 个文件）` : `${name}：没有新改动`;
+    if (!p) return {message:head + '，也没有要推送的提交'};
+    return p.ok ? {message:head + `，已推送到 ${p.remote}`} : {message:head + `，推送到 ${p.remote} 失败：${p.message}`, warn:true};
+  }
+  const b = r.bumped;
+  const list = b.checked.map(c => c.branch + ' ' + c.version).join('、');
+  return `${name}：版本号 ${b.from || '（无）'} → ${b.to}（最新是 ${b.source} 的 ${b.latest}，未提交）\n读取的分支：${list || '无'}`;
+}
+// Run one action on one repository. Resolves to {message, warn} and never throws,
+// so the batch runner can collect a result line per repository.
+async function execRepoAction(r, action) {
+  repoTasks.set(r.path, action.key);
+  renderRepos();
+  syncControls();
+  try {
+    const result = await call(action.op, {repo:r.path});
+    const out = repoActionMessage(action.key, result);
+    const index = repos.findIndex(x => x.path === r.path);
+    if (index >= 0) repos[index] = result;
+    if (el('repo').value === r.path) render(result);
+    return typeof out === 'string' ? {message:out, warn:false} : out;
+  } catch (e) {
+    return {message:r.path.split('/').at(-1) + '：' + e.message, warn:true};
+  } finally {
+    repoTasks.delete(r.path);
+    renderRepos();
+    syncControls();
+  }
+}
+function runRepoAction(r, action) {
+  if (repoTasks.has(r.path)) return;
+  execRepoAction(r, action).then(({message, warn}) => notice(message, !warn));
+}
+function repoActionButton(r, action) {
+  const key = r.path + '|' + action.key;
+  const running = repoTasks.get(r.path);
+  const armed = armedRepo.key === key;
+  const b = node('button', 'mini repo-act' + (running === action.key ? ' loading' : '') + (armed ? ' armed' : ''),
+    armed ? '确认？' : action.label);
+  b.dataset.key = action.key; b.dataset.label = action.label;
+  b.title = action.title;
+  b.setAttribute('aria-label', action.label + ' ' + r.path.split('/').at(-1));
+  b.disabled = !!running;
+  b.onclick = e => {
+    e.stopPropagation();
+    if (repoTasks.has(r.path)) return;
+    // 推送 and 升级版本号 change things, so they take a second click within 6 seconds.
+    if (action.confirm && armedRepo.key !== key) {
+      clearTimeout(armedRepo.timer);
+      armedRepo.key = key;
+      armedRepo.timer = setTimeout(() => { armedRepo.key = ''; renderRepos(); }, 6000);
+      renderRepos();
+      return;
+    }
+    clearTimeout(armedRepo.timer); armedRepo.key = '';
+    runRepoAction(r, action);
+  };
+  return b;
+}
+/* ---------- batch actions for every listed repository ----------
+   全部检查更新 / 全部拉取 / 全部推送 run the row action on each repository in the list
+   (the current project's repositories, or all desktop repositories in 查看全部仓库 mode).
+   Up to 3 repositories run at a time; one result line per repository is shown at the end. */
+const batch = {key:'', done:0, total:0};
+const armedBatch = {key:'', timer:0};
+async function runBatch(action) {
+  const list = repos.slice();
+  if (!list.length) { notice('没有可操作的仓库'); return; }
+  batch.key = action.key; batch.done = 0; batch.total = list.length;
+  renderBatchButtons();
+  const lines = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      const r = list[i];
+      // A repository already busy with its own row action is skipped, not queued.
+      lines[i] = repoTasks.has(r.path)
+        ? {message:r.path.split('/').at(-1) + '：正在执行其他操作，已跳过', warn:true}
+        : await execRepoAction(r, action);
+      batch.done++;
+      renderBatchButtons();
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(3, list.length)}, worker));
+  const failed = lines.filter(l => l.warn).length;
+  notice(`${action.batchLabel || '全部' + action.label}完成：${list.length - failed} 个成功` + (failed ? `，${failed} 个失败或跳过` : '')
+    + '\n' + lines.map(l => l.message).join('\n'), !failed);
+  batch.key = '';
+  renderBatchButtons();
+}
+// Names for the batch confirm label: "a、b、c" or "a、b、c 等 5 个仓库".
+function repoNames(list) {
+  const names = list.map(r => r.path.split('/').at(-1));
+  return names.length <= 3 ? names.join('、') : names.slice(0, 3).join('、') + ' 等 ' + names.length + ' 个仓库';
+}
+function renderBatchButtons() {
+  const box = el('repo-batch');
+  const scopeLabel = scope?.all ? '桌面上全部仓库' : '当前项目的全部仓库';
+  box.replaceChildren(...REPO_ACTIONS.filter(a => a.batch).map(action => {
+    const running = batch.key === action.key;
+    const armed = armedBatch.key === action.key;
+    const label = running ? `${action.label} ${batch.done}/${batch.total}` : armed ? '确认推送 ' + repoNames(repos) + '？' : action.batchLabel || '全部' + action.label;
+    const b = node('button', 'mini' + (running ? ' loading' : '') + (armed ? ' armed' : ''), label);
+    b.title = `对${scopeLabel}（${repos.length} 个）执行「${action.label}」。` + action.title;
+    b.disabled = !!batch.key || !repos.length;
+    b.onclick = e => {
+      e.stopPropagation();
+      if (batch.key) return;
+      if (action.confirm && armedBatch.key !== action.key) {
+        clearTimeout(armedBatch.timer);
+        armedBatch.key = action.key;
+        armedBatch.timer = setTimeout(() => { armedBatch.key = ''; renderBatchButtons(); }, 6000);
+        renderBatchButtons();
+        return;
+      }
+      clearTimeout(armedBatch.timer); armedBatch.key = '';
+      runBatch(action);
+    };
+    return b;
+  }));
+}
+function renderRepos() {
+  const query = el('filter').value.toLowerCase().trim();
+  el('repo-list').replaceChildren(...repos.filter(r => (r.path + ' ' + r.branch).toLowerCase().includes(query)).map(r => {
+    const row = node('div', 'repo-row' + (el('repo').value === r.path ? ' selected' : ''));
+    const button = node('button', 'repo-line');
+    button.setAttribute('aria-pressed', String(el('repo').value === r.path));
+    button.title = r.path;
+    const changes = r.changes ?? r.files?.length ?? 0;
+    button.append(node('strong', '', r.path.split('/').at(-1)), node('small', '', r.branch || '未检出分支'));
+    if (changes) {
+      // Uncommitted changes in the working tree / index: a dot plus the file count.
+      const dirty = node('em', 'repo-dirty', String(changes));
+      dirty.title = changes + ' 个文件有未提交的改动';
+      button.append(dirty);
+      button.title = r.path + '\n' + dirty.title;
+    }
+    button.append(node('span', '', r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : ''));
+    button.onclick = run(async () => {
+      el('repo').value = r.path;
+      el('message').value = '';
+      await load();
+    });
+    const acts = node('div', 'repo-acts');
+    acts.dataset.path = r.path;
+    acts.append(pickerButton(r, 'switch'), pickerButton(r, 'pull'));
+    REPO_ACTIONS.forEach(a => acts.append(repoActionButton(r, a)));
+    acts.append(moreButton(r, acts));
+    row.append(button, acts);
+    return row;
+  }));
+  renderBatchButtons();
+  fitRepoActions();
+}
+/* ---------- row actions that do not fit: trailing ⋯ menu ----------
+   The buttons stay on one line. When the column is too narrow, buttons are hidden from the
+   end and listed in a ⋯ menu instead. A button that is running, waiting for its second
+   click or has its branch list open is never hidden, and neither is one just picked from
+   the menu, so its spinner / "确认？" / list stays visible on the row. */
+const repoForce = {path:'', key:''};
+const repoMore = {id:'repo-more', button:null, value:'', items:[], minWidth:150, reselect:true, empty:'没有更多操作',
+  onSelect:item => {
+    const path = repoMore.repo;
+    repoForce.path = path; repoForce.key = item.value;
+    renderRepos();
+    const acts = [...el('repo-list').querySelectorAll('.repo-acts')].find(a => a.dataset.path === path);
+    acts?.querySelector(`button[data-key="${item.value}"]`)?.click();
+  }};
+dropdowns['repo-more'] = repoMore;
+function moreButton(r, acts) {
+  const b = node('button', 'mini repo-act repo-more', '⋯');
+  b.dataset.more = '1';
+  b.title = '更多操作';
+  b.setAttribute('aria-label', '更多操作 ' + r.path.split('/').at(-1));
+  b.setAttribute('aria-haspopup', 'listbox');
+  b.hidden = true;
+  const open = ddOpen === repoMore && repoMore.repo === r.path;
+  b.setAttribute('aria-expanded', String(open));
+  if (open) repoMore.button = b;
+  b.onclick = e => {
+    e.stopPropagation();
+    if (ddOpen === repoMore && repoMore.repo === r.path) { closeDropdown(); return; }
+    repoMore.repo = r.path;
+    repoMore.button = b;
+    repoMore.items = [...acts.querySelectorAll('button[data-key][hidden]')].map(h => ({value:h.dataset.key, label:h.dataset.label, title:h.title}));
+    openDropdown(repoMore);
+  };
+  return b;
+}
+// Every row is laid out the same way, so the space for buttons is read once from the first
+// row and each button's natural width is measured once per label (labels change only for
+// "确认？" and spinners). Then all rows are decided without any further layout reads, which
+// keeps this fast with a hundred or more repositories.
+const repoActWidth = new Map();  // label + state class -> px
+function fitRepoActions() {
+  const rows = [...el('repo-list').querySelectorAll('.repo-acts')];
+  if (!rows.length) return;
+  // 1. Show everything so the containers and buttons have their natural sizes.
+  for (const acts of rows) {
+    for (const b of acts.children) b.hidden = !!b.dataset.more;
+  }
+  const first = rows[0];
+  const gap = parseFloat(getComputedStyle(first).columnGap) || 0;
+  // The container takes the whole row width once it wraps under the name, so the row's
+  // inner width is the space available.
+  const row = first.parentElement, rs = getComputedStyle(row);
+  const room = row.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
+  const widthOf = b => {
+    const id = b.textContent + '|' + b.className;
+    if (!repoActWidth.has(id)) repoActWidth.set(id, b.getBoundingClientRect().width);
+    return repoActWidth.get(id);
+  };
+  // 2. Decide per row with cached widths only.
+  for (const acts of rows) {
+    const more = acts.querySelector('[data-more]');
+    const buttons = [...acts.querySelectorAll('button[data-key]')];
+    const widths = buttons.map(widthOf);
+    const total = widths.reduce((a, w) => a + w, 0) + gap * (buttons.length - 1);
+    if (total <= room + 0.5) continue;
+    more.hidden = false;
+    let used = total + gap + widthOf(more);
+    const keep = b => b.matches('.loading,.armed,[aria-expanded="true"]')
+      || (repoForce.path === acts.dataset.path && repoForce.key === b.dataset.key);
+    for (let i = buttons.length - 1; i >= 0 && used > room + 0.5; i--) {
+      if (keep(buttons[i])) continue;
+      buttons[i].hidden = true;
+      used -= widths[i] + gap;
+    }
+    // A picker whose list is open must stay anchored on a visible button.
+    if (ddOpen === repoPicker && repoPicker.repo === acts.dataset.path && repoPicker.button?.hidden) repoPicker.button = more;
+  }
+}
+// Re-fit when the list changes width (panel resize, column drag, window resize).
+// renderRepos() also re-fits right after it draws.
+let repoFitFrame = 0, repoListWidth = 0;
+new ResizeObserver(entries => {
+  const w = Math.round(entries[0].contentRect.width);
+  if (w === repoListWidth) return;
+  repoListWidth = w;
+  if (!repoFitFrame) repoFitFrame = requestAnimationFrame(() => { repoFitFrame = 0; fitRepoActions(); });
+}).observe(el('repo-list'));
+el('filter').oninput = renderRepos;
+
+/* ---------- per-repository branch pickers: 切换分支 / 拉取自 ----------
+   Both open the shared dropdown anchored on the row button and list that repository's
+   local and remote branches (read with status, then refreshed with fetch_all).
+   切换分支 checks the chosen branch out; 拉取自 merges it into the repository's current
+   branch with the sync_branch op (fast-forward or merge commit, refused on conflicts).
+   The commit panel's 拉取自 button opens the same picker for the selected repository. */
+const PICKERS = {
+  switch:{label:'切换分支', title:'切换分支：在本地分支和远端分支之间切换（远端分支会检出为本地跟踪分支）',
+          search:'搜索本地或远端分支'},
+  pull:{label:'拉取自', title:'拉取自：选一个本地或远端分支合并到这个仓库的当前分支。能快进就快进，否则生成合并提交；会冲突时先提示，确认后可以逐处解决冲突',
+        search:'搜索要合并到当前分支的本地或远端分支'},
+};
+const repoPicker = {id:'repo-picker', button:null, value:'', items:[], searchable:true, minWidth:340, maxHeight:460,
+  repo:'', mode:'', snap:null, token:0, fetching:false,
+  onSelect:item => repoPickerAction(repoPicker.snap, repoPicker.mode, item),
+  footer:() => {
+    const s = repoPicker.snap;
+    if (!s) return [node('span', '', '正在读取…')];
+    const parts = [node('span', '', '本地 ' + s.branches.length + ' · 远端 ' + s.remoteBranches.length)];
+    if (repoPicker.mode === 'pull' && s.branch) parts.push(node('span', '', '合并到 ' + s.branch));
+    return parts;
+  }};
+dropdowns['repo-picker'] = repoPicker;
+// `where` tells the row button ('row') apart from the 拉取自 in the commit panel ('main').
+const pickerOpen = (path, mode, where = 'row') => ddOpen === repoPicker && repoPicker.repo === path && repoPicker.mode === mode && repoPicker.where === where;
+function pickerButton(r, mode) {
+  const p = PICKERS[mode];
+  const running = repoTasks.get(r.path);
+  const b = node('button', 'mini repo-act repo-pick' + (running === mode ? ' loading' : ''));
+  b.dataset.key = mode; b.dataset.label = p.label;
+  b.append(p.label, node('span', 'dd-caret', ''));
+  b.title = p.title;
+  b.setAttribute('aria-label', p.label + ' ' + r.path.split('/').at(-1));
+  b.setAttribute('aria-haspopup', 'listbox');
+  b.disabled = !!running;
+  const open = pickerOpen(r.path, mode);
+  b.setAttribute('aria-expanded', String(open));
+  if (open) repoPicker.button = b;  // the row was re-rendered: keep the popover anchored
+  b.onclick = e => { e.stopPropagation(); openRepoPicker(r, mode, b); };
+  return b;
+}
+// Store a fresh snapshot of any listed repository; the selected one is re-rendered in full.
+function updateRepo(snap) {
+  const index = repos.findIndex(x => x.path === snap.path);
+  if (index >= 0) repos[index] = snap;
+  if (el('repo').value === snap.path) render(snap); else renderRepos();
+}
+async function openRepoPicker(r, mode, button, where = 'row') {
+  if (pickerOpen(r.path, mode, where)) { closeDropdown(); return; }
+  closeDropdown();
+  const token = ++repoPicker.token;
+  Object.assign(repoPicker, {button, repo:r.path, mode, where, snap:null, items:[], value:'',
+    title:PICKERS[mode].label, searchPlaceholder:PICKERS[mode].search, empty:'正在读取分支…'});
+  openDropdown(repoPicker);
+  setDropdownStatus('正在读取分支…');
+  const live = () => repoPicker.token === token && pickerOpen(r.path, mode, where);
+  const fill = snap => {
+    if (!live()) return;
+    repoPicker.snap = snap;
+    repoPicker.items = mode === 'switch' ? branchItems(snap) : mergeItems(snap);
+    repoPicker.value = mode === 'switch' ? snap.branch || '' : '';
+    repoPicker.empty = mode === 'pull' && !snap.branch ? '请先检出一个分支' : mode === 'pull' ? '没有其他分支可合并' : '没有分支';
+    drawDropdown();
+  };
+  try {
+    const snap = await call('status', {repo:r.path});
+    fill(snap);
+    if (!live()) return;
+    if (!snap.remotes.length) { setDropdownStatus(''); return; }
+    setDropdownStatus('正在检查全部远端的最新分支…');
+    const fresh = await call('fetch_all', {repo:r.path});
+    if (!repoTasks.has(r.path)) updateRepo(fresh);
+    fill(fresh);
+    if (live()) setDropdownStatus('');
+  } catch (e) {
+    if (live()) setDropdownStatus('读取失败：' + e.message, true);
+  }
+}
+async function repoPickerAction(snap, mode, item) {
+  if (!snap) return;
+  const path = snap.path, name = path.split('/').at(-1);
+  if (repoTasks.has(path)) { notice(name + '：正在执行其他操作'); return; }
+  let op, args, prompt;
+  if (mode === 'switch') {
+    const dirty = snap.files.length ? '\n\n工作区有未提交的改动。Git 会尽量带过去；如果会被覆盖，切换会失败，不会丢失改动。' : '';
+    if (item.value.startsWith('remote:')) {
+      const ref = item.value.slice(7);
+      op = 'checkout_remote'; args = {ref};
+      prompt = `${name}：从 ${ref} 创建本地跟踪分支并切换过去？` + dirty;
+    } else {
+      op = 'checkout'; args = {branch:item.value};
+      prompt = `${name}：切换到分支 ${item.value}？` + dirty;
+    }
+  } else {
+    const at = item.value.indexOf(':');
+    const kind = item.value.slice(0, at), source = item.value.slice(at + 1);
+    op = 'sync_branch'; args = {kind, source, branch:snap.branch};
+    prompt = `${name}：把 ${source} 合并到 ${snap.branch}？\n能快进就快进，否则生成一个合并提交；会产生冲突时会先告诉你，再决定要不要合并。`;
+  }
+  if (!await ask(prompt)) return;
+  if (repoTasks.has(path)) { notice(name + '：正在执行其他操作'); return; }
+  repoTasks.set(path, mode);
+  renderRepos(); syncControls();
+  try {
+    let result = await call(op, {repo:path, ...args});
+    if (result.wouldConflict) {
+      updateRepo(result);
+      if (!await askConflictMerge(name, result.wouldConflict)) { notice(name + '：已取消合并，工作区没有改动'); return; }
+      result = await call(op, {repo:path, ...args, allowConflicts:true});
+    }
+    if (mode === 'switch' && el('repo').value === path) clearDiff();
+    updateRepo(result);
+    if (result.merged?.mode === 'conflict') notice(name + '：' + mergeMessage(result.merged));
+    else notice(name + '：' + (mode === 'switch' ? '已切换到 ' + result.branch : mergeMessage(result.merged)), true);
+  } catch (e) {
+    notice(name + '：' + e.message);
+  } finally {
+    repoTasks.delete(path);
+    renderRepos(); syncControls();
+  }
+}
+function scopeKey(context) { return context.all ? 'all' : (context.source || '') + ':' + (context.project || context.reason); }
+function renderFollowSource(context) {
+  const select = el('follow-source');
+  select.options[0].textContent = select.value === 'auto' && context.source
+    ? '自动识别 · ' + context.source : '自动识别';
+  el('codex-project').hidden = select.value !== 'codex' || context.source !== 'Codex';
+}
+async function refreshRepos(result) {
+  result ??= await call('repos', {all:allRepos});
+  const previous = scope && scopeKey(scope);
+  scope = result.context;
+  renderFollowSource(scope);
+  repos = result.repos;
+  const scopeChanged = previous !== scopeKey(scope);
+  if (scopeChanged) { el('filter').value = ''; el('message').value = ''; }
+  if (!repos.some(r => r.path === el('repo').value) || scopeChanged) {
+    el('repo').value = repos.find(r => r.path === scope.project)?.path || repos[0]?.path || '';
+  }
+  el('project-scope').textContent = scope.all ? '桌面项目目录' :
+    scope.project ? (scope.source || 'Claude') + (scope.manual ? ' 指定项目 · ' : ' 当前项目 · ') + scope.name :
+    scope.reason === 'no-foreground-agent' ? '请激活 Claude 或 Codex 窗口' :
+    scope.reason === 'permission' ? '未获辅助功能权限，无法读取当前项目' : scope.source === 'Codex' ? ({
+      'no-project':'当前 Codex 聊天没有关联本地项目或 Git 仓库',
+      'invalid-project':'手选的 Codex 项目已不可用',
+    }[scope.reason] || '暂时无法识别 Codex 当前聊天，可手动选择项目') : '未检测到唯一的本地项目';
+  el('project-scope').title = scope.project || '';
+  el('scope-toggle').textContent = allRepos ? '跟随项目' : '查看全部仓库';
+  renderRepos();
+  // The followed project has no Git repository: offer to create one there.
+  if (!repos.length && !scope.all && scope.project && !el('filter').value.trim()) {
+    const box = node('div', 'repo-init');
+    const where = node('div');
+    where.append('这个项目还不是 Git 仓库：', node('code', '', scope.project));
+    box.append(where, btn('初始化 Git 仓库', 'primary', '在 ' + scope.project + ' 里创建 master 分支的 Git 仓库，缺少时生成 .gitignore 和 README.md，可同时设置远端地址', initRepo));
+    el('repo-list').replaceChildren(box);
+  }
+  if (!el('repo').value) {
+    state = null; openCommits.clear(); clearDiff();
+    ['b-repo','b-up','b-count','staged-summary'].forEach(id => el(id).textContent = '');
+    setDropdown(dropdowns['branch-select'], [], '', '');
+    setDropdown(dropdowns.remote, [], '', '没有远端');
+    renderFiles(); el('history').replaceChildren();
+    return;
+  }
+  if (result.snapshot?.path === el('repo').value) render(result.snapshot);
+  else await load();
+}
+
+/* ---------- actions ---------- */
+el('refresh').onclick = run(async () => { detailCache.clear(); await refreshRepos(); });
+// Listing every desktop repository takes a few seconds, so the button shows a spinner meanwhile.
+el('follow-source').value = sessionPrefs.getItem('git-panel-follow-source') || 'auto';
+async function loadCodexProjects() {
+  const select = el('codex-project');
+  const key = sessionPrefs.getItem('git-panel-codex-project-override');
+  for (const project of await call('codex_projects')) {
+    select.add(new Option(project.name,project.id));
+  }
+  if ([...select.options].some(option => option.value === key)) select.value = key;
+}
+el('codex-project').onchange = run(async () => {
+  sessionPrefs.setItem('git-panel-codex-project-override',el('codex-project').value);
+  allRepos = false;
+  await refreshRepos();
+});
+el('follow-source').onchange = run(async () => {
+  sessionPrefs.setItem('git-panel-follow-source',el('follow-source').value);
+  allRepos = false;
+  await refreshRepos();
+});
+el('scope-toggle').onclick = run(async () => {
+  const b = el('scope-toggle');
+  allRepos = !allRepos;
+  b.classList.add('loading'); b.setAttribute('aria-busy', 'true');
+  try { await refreshRepos(); }
+  catch (e) { allRepos = !allRepos; b.textContent = allRepos ? '跟随项目' : '查看全部仓库'; throw e; }
+  finally { b.classList.remove('loading'); b.removeAttribute('aria-busy'); }
+});
+const switchBranch = value => run(async () => {
+  if (!state || !value || value === state.branch) return;
+  const dirty = state.files.length ? '\n\n工作区有未提交的改动。Git 会尽量带过去；如果会被覆盖，切换会失败，不会丢失改动。' : '';
+  if (value.startsWith('remote:')) {
+    const ref = value.slice(7);
+    if (!await ask('从 ' + ref + ' 创建本地跟踪分支并切换过去？' + dirty)) return;
+    render(await call('checkout_remote', {ref}));
+  } else {
+    const target = state.branches.find(b => b.name === value);
+    if (target?.elsewhere) throw new Error('该分支已在另一个工作树中检出：' + target.elsewhere);
+    if (!await ask('切换到分支 ' + value + '？' + dirty)) return;
+    render(await call('checkout', {branch:value}));
+  }
+  clearDiff();
+  notice('已切换到 ' + state.branch, true);
+})();
+let fetchingAll = false;
+// Refresh every remote's branch list. `owner` is the dropdown that asked, so its status
+// line shows progress; the other branch dropdown gets the new list too.
+async function fetchAllRemotes(owner = 'branch-select') {
+  if (fetchingAll || busy || !state?.remotes.length) return;
+  fetchingAll = true;
+  setDropdownStatus('正在从全部远端拉取分支列表…');
+  const repo = el('repo').value;
+  try {
+    const result = await call('fetch_all');
+    if (el('repo').value !== repo) return;
+    render(result);
+    if (ddOpen?.id === owner) setDropdownStatus('已拉取全部远端分支（' + result.remoteBranches.length + ' 个）');
+  } catch (e) {
+    if (ddOpen?.id === owner) setDropdownStatus('拉取失败：' + e.message, true);
+  } finally {
+    fetchingAll = false;
+    if (ddOpen?.id === owner) drawDropdown();
+  }
+}
+dropdown('branch-select', {
+  title:'切换分支', searchable:true, minWidth:340, maxHeight:460,
+  searchPlaceholder:'搜索本地或远端分支', empty:'没有分支',
+  onSelect:item => switchBranch(item.value),
+  onOpen:() => {
+    if (!state?.remotes.length) return;
+    const stamp = state.path;
+    // Fetch once per repository each time the panel is opened after a refresh.
+    if (dropdowns['branch-select'].fetchedFor !== stamp) {
+      dropdowns['branch-select'].fetchedFor = stamp;
+      fetchAllRemotes();
+    }
+  },
+  footer:() => {
+    if (!state?.remotes.length) return [node('span', '', '没有配置远端')];
+    const info = node('span', '', '本地 ' + state.branches.length + ' · 远端 ' + state.remoteBranches.length);
+    const again = node('button', 'mini', fetchingAll ? '拉取中…' : '重新拉取远端分支');
+    again.disabled = fetchingAll;
+    again.onclick = e => { e.stopPropagation(); fetchAllRemotes().then(drawDropdown); drawDropdown(); };
+    return [info, again];
+  },
+});
+dropdown('remote', {title:'远端', minWidth:300, empty:'没有远端',
+  onSelect:item => { setDropdown(dropdowns.remote, dropdowns.remote.items, item.value); },
+  rowAction:item => remoteRowPush(item.value),
+  footer:() => {
+    const add = node('button', 'mini', state?.remotes.length ? '添加远端' : '设置远端地址');
+    add.onclick = e => { e.stopPropagation(); editRemote(); };
+    const parts = [add];
+    const current = dropdowns.remote.value;
+    if (current) {
+      const edit = node('button', 'mini', '修改 ' + current + ' 地址');
+      edit.onclick = e => { e.stopPropagation(); editRemote(current); };
+      parts.unshift(edit);
+    }
+    return parts;
+  }});
+// 初始化 Git 仓库: git init in the followed project, optionally adding remote origin.
+const initRepo = run(async () => {
+  const project = scope?.project;
+  if (!project) return;
+  const values = await ask('在这个文件夹初始化 Git 仓库？\n' + project
+    + '\n\n会创建 master 分支；没有 .gitignore 和 README.md 时自动生成。之后暂存、提交、推送即可，第一次推送会自动跟踪远端的 master。'
+    + '\n远端地址可以留空，以后在远端下拉框里再设置。',
+    '初始化', [{label:'远端仓库地址（origin，可留空）', placeholder:'https://github.com/用户名/仓库.git 或 git@github.com:用户名/仓库.git'}]);
+  if (!values) return;
+  const done = await call('init_repo', {remoteUrl:values[0]});
+  el('repo').value = done.path;
+  await refreshRepos();
+  notice('已初始化 Git 仓库（分支 ' + done.branch + '）'
+    + (done.created.length ? '，已生成 ' + done.created.join('、') : '')
+    + (done.remote ? '，远端 origin → ' + done.remote : ''), true);
+});
+// 设置远端地址: add a remote, or change the URL of `name`.
+const editRemote = name => run(async () => {
+  if (!state) return;
+  const urls = state.remoteUrls || {};
+  const fields = [{label:'远端仓库地址', value:name ? urls[name] || '' : '',
+                   placeholder:'https://github.com/用户名/仓库.git 或 git@github.com:用户名/仓库.git'}];
+  if (!name) fields.unshift({label:'远端名称', value:state.remotes.includes('origin') ? '' : 'origin', placeholder:'origin'});
+  const values = await ask(name ? '修改远端 ' + name + ' 的地址' : '添加远端仓库', '保存', fields);
+  if (!values) return;
+  const [remote, url] = name ? [name, values[0]] : values;
+  const result = await call('set_remote', {name:remote, url});
+  render(result);
+  setDropdown(dropdowns.remote, dropdowns.remote.items, result.remoteSet.name);
+  notice((result.remoteSet.mode === 'added' ? '已添加远端 ' : '已更新远端 ') + result.remoteSet.name + ' → ' + result.remoteSet.url, true);
+})();
+// 拉取自 here opens the same branch list as the 拉取自 button on the repository row.
+el('pull-from').onclick = e => { e.stopPropagation(); if (state) openRepoPicker(state, 'pull', el('pull-from'), 'main'); };
+/* ---------- background remote tasks ----------
+   Fetch / pull / sync / push run in the background. Only the clicked button shows a
+   spinner; every other control stays usable while it runs. */
+function background(id, fn) {
+  return async () => {
+    if (tasks.has(id) || !state) return;
+    const repo = el('repo').value, name = state.path.split('/').at(-1);
+    const button = el(id);
+    tasks.set(id, repo);
+    button.classList.add('loading');
+    button.setAttribute('aria-busy', 'true');
+    const prefix = () => el('repo').value === repo ? '' : name + '：';
+    try {
+      const {result, message, warn} = await fn();
+      if (result && el('repo').value === repo) render(result);
+      if (message) notice(prefix() + message, !warn);
+    } catch (e) {
+      notice(prefix() + e.message);
+    } finally {
+      tasks.delete(id);
+      button.classList.remove('loading');
+      button.removeAttribute('aria-busy');
+      syncControls();
+    }
+  };
+}
+// Push is outward-facing, so it asks once more on the button itself instead of an overlay:
+// the first click turns it into "确认…?", a second click within 6 seconds pushes.
+function confirmOnButton(id, prompt, action) {
+  const b = el(id);
+  let timer = 0;
+  const disarm = () => {
+    clearTimeout(timer);
+    if (b.dataset.armedFor) { b.innerHTML = b.dataset.label; b.classList.remove('armed'); delete b.dataset.armedFor; }
+  };
+  b.onclick = () => {
+    if (tasks.has(id)) return;
+    const repo = el('repo').value + '|' + (state?.branch || '');
+    if (b.dataset.armedFor !== repo) {
+      disarm();
+      b.dataset.label = b.innerHTML;   // keeps an icon button's SVG
+      b.dataset.armedFor = repo;
+      b.textContent = prompt();
+      b.classList.add('armed');
+      timer = setTimeout(disarm, 6000);
+      return;
+    }
+    disarm();
+    action();
+  };
+}
+function mergeMessage(m) {
+  if (m.mode === 'conflict') return `正在把 ${m.source} 合并到 ${m.into}：${m.conflicts} 个文件有冲突。在「更改」里点开冲突文件，逐处选择保留哪边，全部解决后点「完成合并」`;
+  return !m.count ? `${m.into} 已包含 ${m.source} 的全部提交，无需合并`
+    : m.mode === 'fast-forward' ? `已把 ${m.source} 合并到 ${m.into}（快进 ${m.count} 个提交）`
+    : `已把 ${m.source} 合并到 ${m.into}（${m.count} 个提交，生成了合并提交）`;
+}
+el('fetch').onclick = background('fetch', async () => {
+  const remote = dropdowns.remote.value;
+  return {result:await call('fetch', {remote}), message:'已从 ' + remote + ' 检查更新完成'};
+});
+el('pull').onclick = background('pull', async () => {
+  if (!state?.upstream) throw new Error('当前分支没有跟踪远端分支');
+  const result = await call('pull', {remote:dropdowns.remote.value, branch:state.branch});
+  const s = result.synced;
+  if (!s && result.diverged) return mergeUpstream(result);
+  return {result, message:s.behind ? `拉取完成，${s.branch} 已快进 ${s.behind} 个提交` : `${s.branch} 已是最新`};
+});
+function pushMessage(pushed) {
+  const ok = pushed.filter(p => p.ok).map(p => p.remote);
+  const failed = pushed.filter(p => !p.ok);
+  const lines = [];
+  if (ok.length) lines.push('已推送到 ' + ok.join('、'));
+  for (const f of failed) lines.push(f.remote + ' 推送失败：' + f.message);
+  return {message:lines.join('\n'), warn:failed.length > 0};
+}
+const pushTo = (id, op) => background(id, async () => {
+  if (!state?.branch) throw new Error('请先检出一个分支');
+  const result = await call(op, {remote:dropdowns.remote.value, branch:state.branch});
+  return {result, ...pushMessage(result.pushed)};
+});
+const repoName = () => state?.path.split('/').at(-1) || '';
+// 全自动推送: stage everything, commit with the typed message or an AI draft, then push the
+// current branch to every remote. A single remote is pushed from its row in the remote list.
+const remoteCount = () => state?.remotes.length === 1 ? state.remotes[0] : '全部 ' + (state?.remotes.length || 0) + ' 个远端';
+confirmOnButton('push', () => (state?.files.length ? '确认提交全部改动并推送到 ' : '确认推送到 ') + remoteCount() + '？', background('push', async () => {
+  if (!state?.branch) throw new Error('请先检出一个分支');
+  if (state.files.some(isConflict)) throw new Error('有未解决的冲突，请先处理再推送');
+  if (state.truncated) throw new Error('改动文件超过 3000 个，请用仓库列表里的「全自动推送」');
+  const repo = el('repo').value, branch = state.branch;
+  const unstaged = state.files.filter(hasUnstaged).map(f => f.path);
+  let snap = unstaged.length ? await call('stage', {paths:unstaged, repo}) : state;
+  if (el('repo').value === repo) render(snap);
+  let committed = '';
+  if (snap.staged && snap.tree) {
+    const tree = snap.tree;
+    let message = el('repo').value === repo ? el('message').value.trim() : '';
+    if (!message) {
+      try {
+        const draft = await call('draft', {repo});
+        if (draft.tree !== tree) throw new Error('生成期间暂存区发生了变化，已停止，请重新操作');
+        message = draft.message;
+      } catch (e) { throw new Error('改动已暂存，但生成提交信息失败：' + e.message); }
+    }
+    snap = await call('commit', {tree, branch, message, repo});
+    if (el('repo').value === repo) { render(snap); el('message').value = ''; }
+    committed = '已提交「' + message.split('\n')[0] + '」\n';
+  }
+  const result = await call('push_all', {branch, repo});
+  const pushed = pushMessage(result.pushed);
+  return {result, message:committed + pushed.message, warn:pushed.warn};
+}));
+// 储藏 / 弹出: git stash push --include-untracked / git stash pop on the selected repository.
+el('stash').onclick = run(async () => {
+  if (!state?.files.length) throw new Error('工作区没有改动，无需储藏');
+  const result = await call('stash');
+  clearDiff();
+  render(result);
+  notice('已储藏全部改动，工作区已恢复干净（共 ' + result.stashCount + ' 条储藏）', true);
+});
+el('stash-pop').onclick = run(async () => {
+  const result = await call('stash_pop');
+  clearDiff();
+  render(result);
+  if (result.popConflict) notice('弹出时有冲突：冲突文件已标在「合并冲突」里，点开文件逐处选择保留哪边，再点 ✓ 标记已解决。这条储藏没有删除，解决后可以手动删掉');
+  else notice('已弹出最近一次储藏' + (result.stashCount ? '，还剩 ' + result.stashCount + ' 条' : ''), true);
+});
+// 升级版本号 for the selected repository: the same action as on its repository row.
+confirmOnButton('bump', () => '确认升级 ' + repoName() + ' 的版本号？', async () => {
+  if (!state || repoTasks.has(state.path)) return;
+  const {message, warn} = await execRepoAction(state, REPO_ACTIONS.find(a => a.key === 'bump'));
+  notice(message, !warn);
+});
+// Per-remote push inside the remote dropdown: first click arms the row's button, second pushes.
+const remotePush = {armed:'', timer:0, running:''};
+function remoteRowPush(remote) {
+  const b = node('button', 'mini dd-row-act' + (remotePush.running === remote ? ' loading' : '') + (remotePush.armed === remote ? ' armed' : ''),
+    remotePush.armed === remote ? '确认推送？' : '推送');
+  b.title = '只把当前分支推送到 ' + remote + ' 的同名分支';
+  b.disabled = !!remotePush.running || !state?.branch || tasks.has('push');
+  b.onclick = async e => {
+    e.stopPropagation();
+    if (remotePush.running || !state?.branch) return;
+    if (remotePush.armed !== remote) {
+      clearTimeout(remotePush.timer);
+      remotePush.armed = remote;
+      remotePush.timer = setTimeout(() => { remotePush.armed = ''; if (ddOpen?.id === 'remote') drawDropdown(); }, 6000);
+      drawDropdown();
+      return;
+    }
+    clearTimeout(remotePush.timer); remotePush.armed = '';
+    remotePush.running = remote;
+    drawDropdown();
+    const repo = el('repo').value, name = repoName();
+    try {
+      const result = await call('push', {remote, branch:state.branch});
+      if (el('repo').value === repo) render(result);
+      const {message, warn} = pushMessage(result.pushed);
+      notice((el('repo').value === repo ? '' : name + '：') + message, !warn);
+    } catch (err) {
+      notice((el('repo').value === repo ? '' : name + '：') + err.message);
+    } finally {
+      remotePush.running = '';
+      if (ddOpen?.id === 'remote') drawDropdown();
+    }
+  };
+  return b;
+}
+// Push icon in the message box: only pushes the current branch to the selected remote.
+// It never stages or commits anything.
+{
+  const pushOne = pushTo('push-one', 'push');
+  // Checked again at click time: the staging area may have been emptied since the
+  // button was enabled (e.g. a commit made elsewhere).
+  confirmOnButton('push-one', () => '确认推送到 ' + (dropdowns.remote.value || '远端') + '？', () => {
+    if (!state?.staged) { notice('暂存区为空，无法推送。请先暂存要提交的文件'); syncControls(); return; }
+    pushOne();
+  });
+}
+el('generate').onclick = run(async () => {
+  if (!state?.staged) throw new Error('暂存区为空，无法生成提交信息');
+  const draft = await call('draft');
+  if (draft.tree !== state.tree) { await load(); throw new Error('暂存区已变，请重新生成'); }
+  el('message').value = draft.message;
+});
+const commit = run(async () => {
+  if (!state) throw new Error('请先选择仓库');
+  if (!state.staged) throw new Error('暂存区为空，无法提交');
+  if (!el('message').value.trim()) throw new Error('请输入提交信息或先生成');
+  if (!await ask('提交当前暂存区到 ' + (state.branch || '当前检出位置') + '？')) return;
+  render(await call('commit', {tree:state.tree, branch:state.branch, message:el('message').value}));
+  el('message').value = '';
+  notice('提交成功', true);
+});
+el('commit').onclick = commit;
+el('message').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commit(); } };
+// Very wide layout: drag a column's right edge to resize it. Widths are remembered;
+// double-click (or Enter) on the handle restores the default. Arrow keys nudge by 20px.
+{
+  const layout = document.querySelector('.layout');
+  const saved = JSON.parse(prefs.getItem('gp-col-widths') || '{}');
+  const MIN = {'--repo-w':220, '--main-w':360};
+  const DIFF_MIN = 420;  // keep at least this much for the diff column
+  const clamp = (name, w) => {
+    const other = name === '--repo-w' ? '--main-w' : '--repo-w';
+    const otherW = layout.querySelector(`[data-var="${other}"]`).parentElement.getBoundingClientRect().width;
+    const max = layout.getBoundingClientRect().width - otherW - DIFF_MIN - 16;
+    return Math.round(Math.max(MIN[name], Math.min(w, max)));
+  };
+  const apply = () => {
+    for (const name of Object.keys(MIN)) {
+      if (saved[name]) layout.style.setProperty(name, saved[name] + 'px'); else layout.style.removeProperty(name);
+    }
+    redrawMapSoon();
+  };
+  const store = () => prefs.setItem('gp-col-widths', JSON.stringify(saved));
+  apply();
+  for (const handle of layout.querySelectorAll('.col-resizer')) {
+    const name = handle.dataset.var, col = handle.parentElement;
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX, startW = col.getBoundingClientRect().width;
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('dragging'); document.body.classList.add('col-resizing');
+      const move = ev => { saved[name] = clamp(name, startW + ev.clientX - startX); apply(); };
+      const up = () => {
+        handle.classList.remove('dragging'); document.body.classList.remove('col-resizing');
+        handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+        store(); alignCommitFiles();
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    handle.addEventListener('dblclick', () => { delete saved[name]; apply(); store(); });
+    handle.addEventListener('keydown', e => {
+      const step = e.key === 'ArrowLeft' ? -20 : e.key === 'ArrowRight' ? 20 : 0;
+      if (e.key === 'Enter') { delete saved[name]; apply(); store(); return; }
+      if (!step) return;
+      e.preventDefault();
+      saved[name] = clamp(name, col.getBoundingClientRect().width + step); apply(); store();
+    });
+  }
+}
+// Two-column width (between the narrow and the very wide layouts): the commit box sits
+// under the repository list so each column holds two panels. Elsewhere it heads the main column.
+{
+  const box = document.querySelector('.commit-box');
+  const notTwoColumn = matchMedia('(max-width:820px), (min-width:1680px)');
+  const place = () => {
+    if (notTwoColumn.matches) { if (box.parentElement !== document.querySelector('.main-col')) document.querySelector('.main-col').prepend(box); }
+    else if (box.parentElement !== document.querySelector('.repo-col')) document.querySelector('.repo-col > .repo-panel').after(box);
+  };
+  notTwoColumn.addEventListener('change', place);
+  place();
+}
+// Grow the one-line message box to fit its text, both when typing and when the
+// page fills it in (AI draft) or clears it (after a commit).
+{
+  const box = el('message');
+  // A hidden box (its panel is collapsed) measures 0, so leave its height alone until it shows.
+  const fit = () => {
+    if (!box.getClientRects().length) return;
+    box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px';
+  };
+  // Re-measure when the box becomes visible again, e.g. when the panel is expanded.
+  let shown = false;
+  new ResizeObserver(() => { const now = box.getClientRects().length > 0; if (now && !shown) fit(); shown = now; }).observe(box);
+  const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  Object.defineProperty(box, 'value', {
+    get() { return proto.get.call(this); },
+    set(v) { proto.set.call(this, v); fit(); },
+  });
+  box.addEventListener('input', fit);
+  addEventListener('resize', fit);
+  fit();
+}
+let tracking = false;
+async function checkProject() {
+  const mode = el('follow-source').value;
+  if (tracking || busy || document.hidden || (allRepos && mode !== 'auto')) return;
+  if (mode === 'codex' && el('codex-project').value) return;
+  tracking = true;
+  const currentScope = scope;
+  const watchingAll = allRepos;
+  const previous = [scope?.source ?? null];
+  if (!watchingAll) previous.push(scope?.project || scope?.reason || null);
+  try {
+    const result = await call('watch_project', {previous, all:watchingAll});
+    if (!result || busy || document.hidden || scope !== currentScope ||
+        allRepos !== watchingAll || mode !== el('follow-source').value ||
+        (mode === 'codex' && el('codex-project').value)) return;
+    if (watchingAll) {
+      scope.source = result.context.source;
+      renderFollowSource(result.context);
+    } else {
+      await run(() => refreshRepos(result))();
+    }
+  } catch (_) {
+    // Keep the rendered project if a status check fails temporarily.
+  } finally { tracking = false; }
+}
+/* ---------- hot reload (热更新) ----------
+   The server reports index.html's mtime and its own start time. When the page changed, or the
+   server restarted after server.py changed, the page reloads itself, but only while idle: no
+   task running, no dialog or dropdown open, nothing being typed, no merge choice pending. What is
+   on screen (repository, scope, expanded commits, the open diff, scroll positions, the typed
+   commit message) is saved to sessionStorage first and put back after the reload. */
+const HOT_KEY = 'git-panel-hot-state';
+let hotVersion = null, hotPending = '', hotTimer = 0;
+function hotIdle() {
+  if (busy || tasks.size || repoTasks.size || el('ask').open || ddOpen) return false;
+  if (document.querySelector('button.armed')) return false;
+  const a = document.activeElement;
+  // Typing in the filter or the message box: wait until focus leaves it.
+  if (a && (a.matches('textarea, input:not([type=hidden])')) && a.value) return false;
+  return true;
+}
+function hotSave() {
+  const scrolls = {};
+  for (const id of ['repo-list', 'files', 'history', 'diff-view']) scrolls[id] = el(id).scrollTop;
+  const d = lastDiff;
+  sessionPrefs.setItem(HOT_KEY, JSON.stringify({
+    at:Date.now(), repo:el('repo').value, allRepos, message:el('message').value, filter:el('filter').value,
+    open:[...openCommits.keys()], activeKey, scrolls, pageY:scrollY,
+    diff:d && !d.conflict && d.blame ? {kind:activeKey.split(':')[0], path:d.blame.path, blame:d.blame} : null,
+    conflict:d?.conflict?.path || '',
+  }));
+}
+async function hotRestore() {
+  const raw = sessionPrefs.getItem(HOT_KEY);
+  sessionPrefs.removeItem(HOT_KEY);
+  if (!raw) return false;
+  let s;
+  try { s = JSON.parse(raw); } catch (_) { return false; }
+  if (Date.now() - s.at > 60000) return false;   // only right after a hot reload
+  allRepos = !!s.allRepos;
+  await refreshRepos();
+  if (s.repo && repos.some(r => r.path === s.repo) && el('repo').value !== s.repo) { el('repo').value = s.repo; await load(); }
+  el('message').value = s.message || '';
+  el('message').dispatchEvent(new Event('input'));
+  if (s.filter) { el('filter').value = s.filter; renderRepos(); }
+  for (const h of s.open || []) { try { openCommits.set(h, await detail(h)); } catch (_) {} }
+  if (s.open?.length) renderGraph();
+  try {
+    if (s.conflict) await openConflict(s.conflict);
+    else if (s.diff?.blame?.source === 'commit') {
+      const info = await detail(s.diff.blame.commit);
+      const result = await call('commit_diff', {commit:info.hash, path:s.diff.path});
+      activeKey = s.activeKey;
+      showDiff({title:s.diff.path, sub:info.hash.slice(0, 7) + ' · ' + info.message.split('\n')[0], ...result, blame:s.diff.blame});
+      renderGraph();
+    } else if (s.diff) {
+      const f = state?.files.find(x => x.path === s.diff.path);
+      if (f) {
+        const staged = s.diff.kind === 'staged';
+        const result = await call('diff', {path:f.path, staged});
+        activeKey = s.activeKey;
+        showDiff({title:f.path, sub:staged ? '已暂存的更改' : f.code === '??' ? '新文件（未跟踪）' : '工作区更改', ...result, blame:s.diff.blame});
+        renderFiles();
+      }
+    }
+  } catch (_) { /* the file changed meanwhile: just leave the diff empty */ }
+  requestAnimationFrame(() => {
+    for (const [id, top] of Object.entries(s.scrolls || {})) el(id).scrollTop = top;
+    scrollTo(0, s.pageY || 0);
+  });
+  return true;
+}
+function hotReloadNow(reason) {
+  hotPending = reason;
+  clearTimeout(hotTimer);
+  if (!hotIdle()) { hotTimer = setTimeout(() => hotReloadNow(reason), 400); return; }
+  hotSave();
+  location.reload();
+}
+async function hotCheck() {
+  if (document.hidden && hotPending) return;
+  let v;
+  try { v = await call('version'); }
+  catch (_) { return; }  // server restarting: try again next tick
+  if (!hotVersion) { hotVersion = v; return; }
+  const warn = 'server.py 有语法错误，服务仍在用旧版本运行：';
+  if (v.pending) { if (el('notice').textContent !== warn + v.pending) notice(warn + v.pending); }
+  else if (el('notice').textContent.startsWith(warn)) notice('');
+  if (v.page !== hotVersion.page) hotReloadNow('页面已更新');
+  else if (v.boot !== hotVersion.boot) hotReloadNow('服务已重启');
+}
+// Opened as a file (file://, or a data: snapshot of it) instead of through the server: there
+// is no API, so show how to open it properly and leave every action disabled.
+if (location.protocol === 'file:' || location.protocol === 'data:') {
+  const link = node('a', '', 'http://127.0.0.1:4368/');
+  link.href = 'http://127.0.0.1:4368/';
+  const msg = node('div', 'file-warning');
+  msg.append('这是直接打开的本地文件，读不到仓库数据。请改为打开 ', link, '。');
+  document.querySelector('header').after(msg);
+  syncControls();
+} else {
+  loadCodexProjects().catch(() => {}).finally(async () => {
+    // After a hot reload put the previous view back; otherwise (or if that fails) load normally.
+    let restored = false;
+    await run(async () => { restored = await hotRestore(); })();
+    if (!restored) await run(refreshRepos)();
+    setInterval(hotCheck, 1000);
+    hotCheck();
+    setInterval(checkProject, 150);
+    checkProject();
+    addEventListener('focus', checkProject);
+    document.addEventListener('visibilitychange', checkProject);
+  });
+}
+</script>
+</html>

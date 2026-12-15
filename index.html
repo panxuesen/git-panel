@@ -1687,7 +1687,7 @@ const SYNTAX = (() => {
   const EXT = {js:'js', jsx:'js', mjs:'js', cjs:'js', ts:'js', tsx:'js', mts:'js', cts:'js', json:'json', jsonc:'json', json5:'json',
     css:'css', scss:'scss', less:'scss', sass:'scss', styl:'scss', py:'py', sh:'sh', bash:'sh', zsh:'sh', env:'sh', yml:'yaml', yaml:'yaml', toml:'toml', ini:'toml',
     md:'md', markdown:'md', go:'go', java:'java', cs:'java', c:'c', h:'c', cc:'c', cpp:'c', hpp:'c', m:'c', rs:'rs', kt:'kt', kts:'kt',
-    swift:'swift', php:'php', rb:'rb', sql:'sql', html:'markup', htm:'markup', xml:'markup', svg:'markup', vue:'vue', svelte:'vue'};
+    swift:'swift', php:'php', rb:'rb', sql:'sql', html:'vue', htm:'vue', xml:'markup', svg:'markup', vue:'vue', svelte:'vue'};
   const NAMES = {dockerfile:'sh', makefile:'sh', '.gitignore':'sh', '.npmrc':'sh', '.editorconfig':'toml', '.env':'sh'};
   const ID = /[\p{L}_$][\p{L}\p{N}_$]*/uy, NUM = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)[a-zA-Z%]*/y;
   const span = (cls, s) => cls ? `<span class="hl-${cls}">${escHtml(s)}</span>` : escHtml(s);
@@ -1815,8 +1815,28 @@ const SYNTAX = (() => {
     }
     return h;
   }
-  // .vue / .svelte: <template> is markup, <script> is JS, <style> is CSS. Unknown at the top of
-  // a hunk: a line starting with "<" is markup, anything else is taken as script.
+  // Which part of an .html / .vue file a hunk starts in. The first <script>/<style> tag in the
+  // hunk decides: a closing tag means the hunk started inside that block, an opening tag means
+  // it started in markup. With neither, the hunk sits wholly in one part: guess from its lines.
+  const EMBED_TAG = /^\s*<(\/?)(script|style)\b/i;
+  const CSS_LINE = /^\s*(?:@[\w-]+|[.#:*\[>a-zA-Z][^;=`'"(]*\{|[^;=`'"]*\{[\w-]+:[^;{}]+(?:;[\w-]+:[^;{}]+)*;?\}\s*$|[a-z-]+\s*:\s*[^;=(){}]+;\s*$)/;
+  const JS_LINE = /\b(?:const|let|var|function|return|if|else|for|while|await|async|new|this|typeof|import|export)\b|=>|^\s*\/\/|[;)]\s*$/;
+  function embedStart(lines) {
+    for (const t of lines) {
+      const m = EMBED_TAG.exec(t);
+      if (m) return m[1] ? (m[2].toLowerCase() === 'script' ? 'js' : 'scss') : 'markup';
+    }
+    let mk = 0, css = 0, js = 0;
+    for (const t of lines) {
+      if (!t.trim()) continue;
+      if (/^\s*<[A-Za-z!\/]/.test(t)) mk++;
+      else if (CSS_LINE.test(t)) css++;
+      else if (JS_LINE.test(t)) js++;
+    }
+    return mk >= css && mk >= js ? 'markup' : css > js ? 'scss' : 'js';
+  }
+  // .html / .vue / .svelte: markup outside, <script> is JS, <style> is CSS. Without a hint at
+  // the top of a hunk, a line starting with "<" is markup, anything else is taken as script.
   function vue(t, st) {
     const open = /^\s*<(script|style)\b/.exec(t), close = /^\s*<\/(script|style)>/.test(t);
     if (open || close) { const h = markup(t, st); st.tag = false; st.sub = close || new RegExp('</' + open[1] + '>').test(t) ? 'markup' : open[1] === 'script' ? 'js' : 'scss'; return h; }
@@ -1830,14 +1850,22 @@ const SYNTAX = (() => {
     const lang = L[key];
     if (!lang) return null;
     const fn = lang.md ? markdown : lang.markup ? markup : lang.vue ? vue : (t, st) => code(t, st, lang);
+    // start(lines): fresh state for a hunk; `lines` (that side's text) lets embedded-language
+    // files work out whether the hunk begins inside <script> or <style>.
     // Very long lines (minified files) are shown as plain text.
-    return {start:() => ({}), line:(t, st) => t.length > 2000 ? escHtml(t) : fn(t, st)};
+    return {start:lines => lang.vue && lines ? {sub:embedStart(lines)} : {},
+            line:(t, st) => t.length > 2000 ? escHtml(t) : fn(t, st)};
   };
 })();
 // Highlighter for one diff, or plain escaping when the language is unknown / the diff is huge.
 function painter(path, lines) {
   const H = lines > 30000 ? null : SYNTAX(path);
-  return {start:() => H ? H.start() : null, line:(t, st) => H ? H.line(t, st) : escHtml(t)};
+  return {start:lines => H ? H.start(lines) : null, line:(t, st) => H ? H.line(t, st) : escHtml(t)};
+}
+// Highlighter states for a hunk's old and new side, each seeded from that side's own lines.
+function sideStates(h, P) {
+  return [P.start(h.lines.filter(l => l[0] !== '+').map(l => l[1])),
+          P.start(h.lines.filter(l => l[0] !== '-').map(l => l[1]))];
 }
 function codeTd(className, html) { const c = node('td', className); c.innerHTML = html; return c; }
 function renderSplit(hunks, P) {
@@ -1846,7 +1874,7 @@ function renderSplit(hunks, P) {
   for (const h of hunks) {
     const hr = node('tr', 'hunk'); const c = td('', h.header); c.colSpan = 4; hr.append(c); table.append(hr);
     let o = h.oldN, n = h.newN, i = 0;
-    const so = P.start(), sn = P.start();
+    const [so, sn] = sideStates(h, P);
     while (i < h.lines.length) {
       if (h.lines[i][0] === ' ') {
         const tr = node('tr');
@@ -1877,7 +1905,7 @@ function renderUnified(hunks, P) {
   for (const h of hunks) {
     const hr = node('tr', 'hunk'); const c = td('', h.header); c.colSpan = 3; hr.append(c); table.append(hr);
     let o = h.oldN, n = h.newN;
-    const so = P.start(), sn = P.start();
+    const [so, sn] = sideStates(h, P);
     for (const [t, text] of h.lines) {
       const tr = node('tr');
       if (t !== '+') tr.dataset.old = o;

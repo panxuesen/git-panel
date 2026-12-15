@@ -371,6 +371,7 @@ def snapshot(repo, *, include_index=True):
         'remoteBranches': remote_branches(repo),
         'remotes': git(repo, 'remote').splitlines(),
         'remoteUrls': remote_urls(repo),
+        'identity': commit_identity(repo),
         'stashCount': stash_count(repo),
         'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
         'detachedFrom': detached_from(repo),
@@ -626,7 +627,7 @@ def draft(repo):
 NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all',
            'repo_fetch', 'repo_sync', 'repo_push', 'bump_version'}
 LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_pop',
-                'rollback', 'checkout_commit', 'set_remote',
+                'rollback', 'checkout_commit', 'set_remote', 'set_identity',
                 'conflict_resolve', 'conflict_take', 'conflict_reset', 'conflict_mark',
                 'merge_abort', 'merge_commit'}
 WRITES = NETWORK | LOCAL_WRITES | {'draft'}
@@ -733,6 +734,53 @@ def check_remote_url(url):
     if url.startswith('-') or len(url) > 2000 or any(c.isspace() or ord(c) < 32 for c in url):
         raise ValueError('远端仓库地址格式不对（不能包含空格，不能以 - 开头）')
     return url
+
+
+IDENTITY_KEYS = {'name': 'user.name', 'email': 'user.email'}
+EMAIL = re.compile(r'^[^\s<>@]+@[^\s<>@]+$')
+
+
+def commit_identity(repo):
+    """The user.name / user.email commits will use, and where each comes from
+    (local = this repository, global / system = shared, '' = not set)."""
+    try:
+        out = git(repo, 'config', '--show-scope', '--get-regexp', r'^user\.(name|email)$', ok=(0, 1))
+    except ValueError:
+        out = ''
+    found, shared = {}, {}
+    for line in out.splitlines():  # later lines win, as with git's own lookup order
+        scope, _, rest = line.partition('\t')
+        key, _, value = rest.partition(' ')
+        found[key] = (value, scope)
+        if scope != 'local':
+            shared[key] = value
+    result = {}
+    for field, key in IDENTITY_KEYS.items():
+        value, scope = found.get(key, ('', ''))
+        result[field], result[field + 'Scope'] = value, scope
+        # What commits fall back to when the repository setting is removed.
+        result[field + 'Default'] = shared.get(key, '')
+    return result
+
+
+def set_identity(repo, data):
+    """Set this repository's user.name / user.email (git config --local). An empty value
+    removes the repository setting so commits fall back to the global one."""
+    values = {}
+    for field in IDENTITY_KEYS:
+        value = data.get(field)
+        value = value.strip() if isinstance(value, str) else ''
+        if len(value) > 200 or any(ord(c) < 32 or c in '<>' for c in value):
+            raise ValueError('提交人名和邮箱不能包含换行、< 或 >')
+        values[field] = value
+    if values['email'] and not EMAIL.fullmatch(values['email']):
+        raise ValueError('邮箱格式不对，例如 name@example.com')
+    for field, key in IDENTITY_KEYS.items():
+        if values[field]:
+            git(repo, 'config', '--local', '--', key, values[field])
+        else:
+            git(repo, 'config', '--local', '--unset-all', '--', key, ok=(0, 5))
+    return snapshot(repo)
 
 
 def set_remote(repo, data):
@@ -1593,6 +1641,8 @@ def local_action(op, repo, data):
             return rollback(repo, data.get('commit'))
         if op == 'set_remote':
             return set_remote(repo, data)
+        if op == 'set_identity':
+            return set_identity(repo, data)
         if op == 'checkout_commit':
             # 切到此版本: detach HEAD at the commit to look around. Only on a clean work tree,
             # so nothing local is carried over or lost.

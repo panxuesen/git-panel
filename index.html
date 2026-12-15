@@ -107,7 +107,11 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:8px;p
 .empty{color:var(--muted);font-size:12px;margin:4px 2px}
 
 .commit-box{flex:none}
-#staged-summary{font:11px var(--mono);color:var(--muted);margin-bottom:6px;white-space:pre-wrap}
+.commit-meta{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px}
+#staged-summary{flex:1;min-width:0;font:11px var(--mono);color:var(--muted);white-space:pre-wrap}
+/* 提交人: the user.name / user.email the next commit uses; click to change it for this repository. */
+.identity{flex:0 1 auto;min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.identity.unset{color:var(--warn)}
 /* Commit message box with its actions (AI draft, commit, push) as icons at the bottom right. */
 .msg-box{position:relative;margin-bottom:6px}
 .msg-box textarea{margin:0;padding-right:86px}
@@ -178,6 +182,7 @@ section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 
 #tip{position:fixed;z-index:20;width:440px;max-width:calc(100vw - 20px);max-height:calc(100vh - 60px);overflow:auto;box-sizing:border-box;background:#1a2427;border:1px solid #3b4d53;border-radius:8px;box-shadow:0 10px 30px #0008;padding:9px 11px;font-size:12px;display:none}
 #tip .t-head{display:flex;gap:6px;align-items:center;color:var(--muted);margin-bottom:6px;flex-wrap:wrap}
 #tip .t-author{color:var(--blue);font-weight:600}
+#tip .t-email{user-select:text;word-break:break-all}
 #tip .t-subject{font-weight:600;font-size:12.5px;margin-bottom:4px;overflow-wrap:anywhere}
 #tip .t-body{white-space:pre-wrap;overflow-wrap:anywhere;color:#c3d3cf;max-height:220px;overflow:auto;margin-bottom:6px}
 #tip .t-stat{border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
@@ -395,7 +400,7 @@ section[data-collapsed] .hint-text{display:none}
 <div class="col main-col">
 <section class="commit-box" data-panel="commit" data-default="collapsed">
 <div class="head branch-bar"><button class="ptoggle b-toggle" aria-expanded="false" title="展开或收起提交与拉取推送"><span class="caret" aria-hidden="true">▾</span><span id="b-repo" class="b-repo"></span></button><button id="remote" class="dd dd-remote" aria-haspopup="listbox" aria-expanded="false" aria-label="远端" title="选择远端：检查更新、拉取和推送都用这个远端"><svg class="dd-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0 0 4.5 12Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span class="dd-label"></span><span class="dd-caret" aria-hidden="true"></span></button><button id="branch-select" class="dd dd-branch" aria-haspopup="listbox" aria-expanded="false" aria-label="切换分支"><span class="dd-label"></span><span class="dd-caret" aria-hidden="true"></span></button><span id="b-up" class="b-up"></span><span id="b-count" class="b-count"></span><button id="back-branch" class="mini" hidden></button></div>
-<div id="staged-summary"></div>
+<div class="commit-meta"><div id="staged-summary"></div><button id="identity" class="mini identity" hidden></button></div>
 <div class="msg-box"><textarea id="message" rows="1" placeholder="提交信息（⌘Enter 提交）"></textarea><div class="msg-tools"><button id="generate" class="msg-act" title="AI 生成提交信息（会通过 Kiro Proxy 发送暂存区差异）" aria-label="AI 生成提交信息"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 9.3 5.2 13 6.5 9.3 7.8 8 11.5 6.7 7.8 3 6.5 6.7 5.2Z" fill="currentColor"/><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6Z" fill="currentColor"/></svg></button><button id="commit" class="msg-act" title="提交暂存区（⌘Enter）" aria-label="提交暂存区"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="push-one" class="msg-act" aria-label="推送"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
 <div class="sync"><button id="fetch" title="检查更新（git fetch）：从所选远端下载最新的提交和分支信息，只更新远端分支记录（如 origin/master），不改本地分支和工作区">检查更新</button><button id="pull" title="拉取：检查所选远端的更新，并把当前分支快进到它跟踪的远端分支（只快进）">拉取</button><button id="push">全自动推送</button><button id="pull-from" class="repo-pick" aria-haspopup="listbox" aria-expanded="false" title="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；会冲突时先提示，确认后可以逐处解决冲突">拉取自<span class="dd-caret" aria-hidden="true"></span></button><button id="bump" title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）">升级版本号</button><button id="stash" title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净">储藏</button><button id="stash-pop">弹出</button></div>
 <div id="notice" role="status" aria-live="polite"></div>
@@ -1094,6 +1099,7 @@ function render(s) {
   if (index >= 0) repos[index] = s;
   renderRepos();
   el('staged-summary').textContent = s.staged ? s.staged.trim().split('\n').at(-1).trim() : '暂存区为空';
+  renderIdentity(s.identity);
   const remoteDd = dropdowns.remote;
   const remoteValue = s.remotes.includes(remoteDd.value) && remoteDd.repo === s.path ? remoteDd.value
     : s.upstream && s.remotes.includes(s.remote) ? s.remote : s.remotes[0] || '';
@@ -1491,8 +1497,9 @@ function showTip(row, info) {
   tipFor = info.hash;
   const [subject, ...rest] = info.message.split('\n');
   const head = node('div', 't-head');
-  const who = node('span', 't-author', info.author); who.title = info.email;
-  head.append(who, node('span', '', relative(info.date) + '（' + absolute(info.date) + '）'));
+  head.append(node('span', 't-author', info.author));
+  if (info.email) head.append(node('span', 't-email', '<' + info.email + '>'));
+  head.append(node('span', '', relative(info.date) + '（' + absolute(info.date) + '）'));
   if (info.committer && info.committer !== info.author) head.append(node('span', '', '· 提交者 ' + info.committer));
   const parts = [head, node('div', 't-subject', subject)];
   const body = rest.join('\n').trim();
@@ -2452,6 +2459,7 @@ async function refreshRepos(result) {
   if (!el('repo').value) {
     state = null; openCommits.clear(); clearDiff();
     ['b-repo','b-up','b-count','staged-summary'].forEach(id => el(id).textContent = '');
+    renderIdentity(null);
     setDropdown(dropdowns['branch-select'], [], '', '');
     setDropdown(dropdowns.remote, [], '', '没有远端');
     renderFiles(); el('history').replaceChildren();
@@ -2579,6 +2587,33 @@ const initRepo = run(async () => {
   notice('已初始化 Git 仓库（分支 ' + done.branch + '）'
     + (done.created.length ? '，已生成 ' + done.created.join('、') : '')
     + (done.remote ? '，远端 origin → ' + done.remote : ''), true);
+});
+// 提交人: shows the user.name / user.email the next commit uses and where it comes from.
+const IDENTITY_SCOPE = {local:'仅此仓库', global:'全局', system:'系统', worktree:'工作树'};
+function renderIdentity(id) {
+  const b = el('identity');
+  b.hidden = !id;
+  if (!id) return;
+  const unset = !id.name || !id.email;
+  b.classList.toggle('unset', unset);
+  b.textContent = unset ? '未设置提交人' : '提交人：' + id.name + ' <' + id.email + '>';
+  const from = f => id[f] ? id[f] + '（' + (IDENTITY_SCOPE[id[f + 'Scope']] || id[f + 'Scope']) + '）' : '未设置';
+  b.title = '提交人名：' + from('name') + '\n提交邮箱：' + from('email') + '\n点击修改这个仓库的提交人名和邮箱（git config --local）';
+}
+el('identity').onclick = run(async () => {
+  const id = state?.identity;
+  if (!id) return;
+  const local = f => id[f + 'Scope'] === 'local' ? id[f] : '';
+  const fallback = [id.nameDefault, id.emailDefault].every(Boolean)
+    ? '留空则使用全局设置：' + id.nameDefault + ' <' + id.emailDefault + '>' : '留空则删除这个仓库的设置';
+  const values = await ask('修改 ' + repoName() + ' 的提交人\n只对这个仓库生效（写入 .git/config），之后的提交都用它。已有提交不会改变。\n' + fallback,
+    '保存', [{label:'提交人名（user.name）', value:local('name'), placeholder:id.nameDefault || '例如 张三'},
+           {label:'提交邮箱（user.email）', value:local('email'), placeholder:id.emailDefault || 'name@example.com'}]);
+  if (!values) return;
+  const result = await call('set_identity', {name:values[0], email:values[1]});
+  render(result);
+  const now = result.identity;
+  notice(now.name && now.email ? '提交人已设为 ' + now.name + ' <' + now.email + '>' : '已清除这个仓库的提交人设置，目前没有可用的提交人', !!(now.name && now.email));
 });
 // 设置远端地址: add a remote, or change the URL of `name`.
 const editRemote = name => run(async () => {

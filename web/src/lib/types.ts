@@ -1,0 +1,65 @@
+// Shapes of what server.py returns. Only the fields the page reads are listed.
+export interface FileEntry { code: string; path: string; old: string }
+export interface Branch {
+  name: string; upstream: string; upstreamRef: string; remote: string; track: string
+  current: boolean; elsewhere: string; date: string
+}
+export interface RemoteBranch { name: string; date: string; author: string }
+export interface Commit { hash: string; parents: string[]; short: string; refs: string; title: string; author: string; date: string }
+export interface Identity {
+  name: string; nameScope: string; nameDefault: string
+  email: string; emailScope: string; emailDefault: string
+}
+export interface Summary {
+  path: string; branch: string; upstream: string; remote: string
+  ahead: number; behind: number; changes: number
+}
+export interface Snapshot extends Summary {
+  status: string
+  files: FileEntry[]
+  truncated: boolean
+  branches: Branch[]
+  remoteBranches: RemoteBranch[]
+  remotes: string[]
+  remoteUrls: Record<string, string>
+  identity: Identity
+  stashCount: number
+  head: string
+  detachedFrom: { name: string; hash: string } | null
+  merging: { head: string; message: string } | null
+  history: Commit[]
+  staged: string
+  tree: string
+  // Extra fields some operations add (pushed, committed, merged, synced, bumped, ...).
+  [extra: string]: any
+}
+// A repository row: a summary, or a full snapshot once it has been loaded.
+export type Repo = Summary & Partial<Snapshot>
+export interface Scope {
+  project: string | null; name?: string; source?: string; manual?: boolean
+  all?: boolean; reason?: string; id?: string; session?: string
+}
+export interface CommitFile { status: string; path: string; old: string; add: number | null; del: number | null }
+export interface CommitDetail {
+  hash: string; author: string; email: string; date: string; committer: string; committed: string
+  refs: string; message: string; parents: string[]; files: CommitFile[]
+  additions: number; deletions: number; web: string
+}
+export interface BlameCtx { source: string; path: string; repo: string; commit?: string }
+export interface ConflictSegment {
+  type: 'text' | 'conflict'; line: number; lines: string[]; index: number
+  ours: string[]; theirs: string[]; base: string[] | null
+  oursLabel: string; theirsLabel: string; baseLabel: string
+}
+export interface ConflictView {
+  path: string; code: string; exists: boolean; binary: boolean; sha: string
+  segments: ConflictSegment[]; blocks: number
+}
+// What the 差异 panel shows: a patch, or a conflicted file.
+export interface DiffView {
+  title: string; sub?: string
+  patch?: string; partial?: boolean; binary?: boolean; tooLarge?: boolean
+  blame?: BlameCtx
+  conflict?: ConflictView
+}
+export interface Pushed { remote: string; ok: boolean; message: string }

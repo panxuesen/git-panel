@@ -1,0 +1,190 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue'
+import { initRepo, REPO_ACTIONS, runBatch, runRepoAction, selectRepo, type RepoAction } from '../actions'
+import { baseName } from '../lib/format'
+import type { Repo } from '../lib/types'
+import { app } from '../store'
+import { armOrFire, isArmed } from '../ui/armed'
+import { closeDropdown, dd, ddIsOpen, moveDropdownAnchor, openDropdown, type DdConfig } from '../ui/dropdown'
+import { usePanel } from '../ui/panel'
+import { colDrag, onColDragEnd } from '../ui/colDrag'
+import { openRepoPicker, picker, pickerOpen, PICKERS } from '../ui/repoPicker'
+
+const { open, toggle } = usePanel('repo')
+const list = ref<HTMLElement>()
+
+const shown = computed(() => {
+  const q = app.filter.toLowerCase().trim()
+  return app.repos.filter(r => (r.path + ' ' + r.branch).toLowerCase().includes(q))
+})
+const showInit = computed(() => !app.repos.length && !app.scope?.all && !!app.scope?.project && !app.filter.trim())
+
+const scopeText = computed(() => {
+  const s = app.scope
+  if (!s) return ''
+  if (s.all) return '桌面项目目录'
+  if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
+  if (s.reason === 'no-foreground-agent') return '请激活 Claude 或 Codex 窗口'
+  if (s.reason === 'permission') return '未获辅助功能权限，无法读取当前项目'
+  if (s.source === 'Codex') return ({
+    'no-project': '当前 Codex 聊天没有关联本地项目或 Git 仓库',
+    'invalid-project': '手选的 Codex 项目已不可用',
+  } as Record<string, string>)[s.reason || ''] || '暂时无法识别 Codex 当前聊天，可手动选择项目'
+  return '未检测到唯一的本地项目'
+})
+
+const changesOf = (r: Repo) => r.changes ?? r.files?.length ?? 0
+
+/* ---------- row actions ---------- */
+// 推送 and 升级版本号 change things, so they take a second click within 6 seconds.
+function onRepoAction(r: Repo, a: RepoAction) {
+  if (app.repoTasks.has(r.path)) return
+  if (a.confirm && !armOrFire('repo:' + r.path + '|' + a.key)) return
+  runRepoAction(r, a)
+}
+
+/* ---------- batch actions for every listed repository ---------- */
+const scopeLabel = computed(() => (app.scope?.all ? '桌面上全部仓库' : '当前项目的全部仓库'))
+// Names for the batch confirm label: "a、b、c" or "a、b、c 等 5 个仓库".
+function repoNames(list: Repo[]) {
+  const names = list.map(r => baseName(r.path))
+  return names.length <= 3 ? names.join('、') : names.slice(0, 3).join('、') + ' 等 ' + names.length + ' 个仓库'
+}
+function batchLabel(a: RepoAction) {
+  if (app.batch.key === a.key) return `${a.label} ${app.batch.done}/${app.batch.total}`
+  if (isArmed('batch:' + a.key)) return '确认推送 ' + repoNames(app.repos) + '？'
+  return a.batchLabel || '全部' + a.label
+}
+function onBatch(a: RepoAction) {
+  if (app.batch.key) return
+  if (a.confirm && !armOrFire('batch:' + a.key)) return
+  runBatch(a)
+}
+
+/* ---------- row actions that do not fit: trailing ⋯ menu ----------
+   The buttons stay on one line. When the column is too narrow, buttons are hidden from the
+   end and listed in a ⋯ menu instead. A button that is running, waiting for its second click
+   or has its branch list open is never hidden, and neither is one just picked from the menu,
+   so its spinner / "确认？" / list stays visible on the row. Widths are measured once per
+   label and state, so this stays fast with a hundred or more repositories. The `hidden`
+   attributes are set here directly; the template never binds them. */
+const force = { path: '', key: '' }
+const widthCache = new Map<string, number>()
+function fitRepoActions() {
+  const rows = [...(list.value?.querySelectorAll<HTMLElement>('.repo-acts') || [])]
+  if (!rows.length) return
+  for (const acts of rows) for (const b of acts.children as HTMLCollectionOf<HTMLElement>) b.hidden = !!b.dataset.more
+  const first = rows[0]
+  const gap = parseFloat(getComputedStyle(first).columnGap) || 0
+  const row = first.parentElement!, rs = getComputedStyle(row)
+  const room = row.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight)
+  const widthOf = (b: HTMLElement) => {
+    const id = b.textContent + '|' + b.className
+    if (!widthCache.has(id)) widthCache.set(id, b.getBoundingClientRect().width)
+    return widthCache.get(id)!
+  }
+  for (const acts of rows) {
+    const more = acts.querySelector<HTMLElement>('[data-more]')!
+    const buttons = [...acts.querySelectorAll<HTMLElement>('button[data-key]')]
+    const widths = buttons.map(widthOf)
+    const total = widths.reduce((a, w) => a + w, 0) + gap * (buttons.length - 1)
+    if (total <= room + 0.5) continue
+    more.hidden = false
+    let used = total + gap + widthOf(more)
+    const keep = (b: HTMLElement) => b.matches('.loading,.armed,[aria-expanded="true"]')
+      || (force.path === acts.dataset.path && force.key === b.dataset.key)
+    for (let i = buttons.length - 1; i >= 0 && used > room + 0.5; i--) {
+      if (keep(buttons[i])) continue
+      buttons[i].hidden = true
+      used -= widths[i] + gap
+    }
+    // A picker whose list is open must stay anchored on a visible button.
+    if (ddIsOpen('repo-picker') && picker.repo === acts.dataset.path && dd.anchor?.hidden) moveDropdownAnchor(more)
+  }
+}
+onUpdated(fitRepoActions)
+let frame = 0, lastWidth = 0
+// During a column drag the rows keep their buttons (the overflow just clips) and are re-fitted
+// once on release, so dragging does not re-layout every repository row on every frame.
+const observer = new ResizeObserver(entries => {
+  const w = Math.round(entries[0].contentRect.width)
+  if (w === lastWidth || colDrag.active) return
+  lastWidth = w
+  if (!frame) frame = requestAnimationFrame(() => { frame = 0; fitRepoActions() })
+})
+const offDragEnd = onColDragEnd(() => { lastWidth = Math.round(list.value?.clientWidth || 0); fitRepoActions() })
+onMounted(() => { if (list.value) observer.observe(list.value); fitRepoActions() })
+onBeforeUnmount(() => { observer.disconnect(); offDragEnd() })
+
+const moreFor = ref({ path: '', items: [] as { value: string; label: string; title: string }[] })
+const moreConfig: DdConfig = {
+  id: 'repo-more', minWidth: 150, reselect: true,
+  items: () => moreFor.value.items,
+  value: () => '',
+  empty: () => '没有更多操作',
+  onSelect: async item => {
+    const path = moreFor.value.path
+    force.path = path; force.key = item.value
+    fitRepoActions()
+    await nextTick()
+    const acts = [...(list.value?.querySelectorAll<HTMLElement>('.repo-acts') || [])].find(a => a.dataset.path === path)
+    acts?.querySelector<HTMLElement>(`button[data-key="${item.value}"]`)?.click()
+  },
+}
+function openMore(r: Repo, e: MouseEvent) {
+  const b = e.currentTarget as HTMLElement
+  if (ddIsOpen('repo-more') && moreFor.value.path === r.path) { closeDropdown(); return }
+  const acts = b.parentElement!
+  moreFor.value = {
+    path: r.path,
+    items: [...acts.querySelectorAll<HTMLElement>('button[data-key][hidden]')]
+      .map(h => ({ value: h.dataset.key!, label: h.dataset.label!, title: h.title })),
+  }
+  openDropdown({ ...moreConfig, key: r.path }, b)
+}
+</script>
+
+<template>
+  <section class="repo-panel" data-panel="repo" :data-collapsed="open ? undefined : ''">
+    <div class="head repo-head">
+      <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>仓库</button>
+      <span id="repo-batch" class="repo-batch push">
+        <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini"
+                :class="{ loading: app.batch.key === a.key, armed: isArmed('batch:' + a.key) }"
+                :title="`对${scopeLabel}（${app.repos.length} 个）执行「${a.label}」。` + a.title"
+                :disabled="app.busy || !!app.batch.key || !app.repos.length" @click.stop="onBatch(a)">{{ batchLabel(a) }}</button>
+      </span>
+    </div>
+    <div id="project-scope" role="status" :title="app.scope?.project || ''">{{ scopeText }}</div>
+    <input id="filter" v-model="app.filter" type="search" aria-label="筛选仓库" placeholder="筛选仓库或分支" :disabled="app.busy">
+    <div id="repo-list" ref="list" class="scroll">
+      <div v-if="showInit" class="repo-init">
+        <div>这个项目还不是 Git 仓库：<code>{{ app.scope!.project }}</code></div>
+        <button class="primary" :disabled="app.busy"
+                :title="'在 ' + app.scope!.project + ' 里创建 master 分支的 Git 仓库，缺少时生成 .gitignore 和 README.md，可同时设置远端地址'"
+                @click.stop="initRepo">初始化 Git 仓库</button>
+      </div>
+      <div v-for="r in shown" v-else :key="r.path" class="repo-row" :class="{ selected: app.repo === r.path }">
+        <button class="repo-line" :aria-pressed="app.repo === r.path" :disabled="app.busy"
+                :title="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="selectRepo(r.path)">
+          <strong>{{ baseName(r.path) }}</strong><small>{{ r.branch || '未检出分支' }}</small>
+          <em v-if="changesOf(r)" class="repo-dirty" :title="changesOf(r) + ' 个文件有未提交的改动'">{{ changesOf(r) }}</em>
+          <span>{{ r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : '' }}</span>
+        </button>
+        <div class="repo-acts" :data-path="r.path">
+          <button v-for="mode in (['switch', 'pull'] as const)" :key="mode" class="mini repo-act repo-pick"
+                  :class="{ loading: app.repoTasks.get(r.path) === mode }" :data-key="mode" :data-label="PICKERS[mode].label"
+                  :title="PICKERS[mode].title" :aria-label="PICKERS[mode].label + ' ' + baseName(r.path)" aria-haspopup="listbox"
+                  :aria-expanded="pickerOpen(r.path, mode)" :disabled="app.repoTasks.has(r.path)"
+                  @click.stop="openRepoPicker(r, mode, $event.currentTarget as HTMLElement)">{{ PICKERS[mode].label }}<span class="dd-caret"></span></button>
+          <button v-for="a in REPO_ACTIONS" :key="a.key" class="mini repo-act"
+                  :class="{ loading: app.repoTasks.get(r.path) === a.key, armed: isArmed('repo:' + r.path + '|' + a.key) }"
+                  :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
+                  :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ isArmed('repo:' + r.path + '|' + a.key) ? '确认？' : a.label }}</button>
+          <button class="mini repo-act repo-more" data-more="1" title="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
+                  aria-haspopup="listbox" :aria-expanded="ddIsOpen('repo-more', r.path)" hidden @click.stop="openMore(r, $event)">⋯</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>

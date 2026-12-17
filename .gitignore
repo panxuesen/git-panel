@@ -7,6 +7,10 @@ logs/
 # 由 claude-session.swift 编译出的二进制
 claude-session
 
+# 前端依赖和构建产物（构建：cd web && npm run build）
+node_modules/
+web/dist/
+
 # Python
 __pycache__/
 *.pyc

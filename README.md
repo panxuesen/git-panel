@@ -11,14 +11,15 @@
 - 合并冲突处理
 - 一键"推送"：暂存全部改动，用 AI 生成中文提交信息，提交并推送
 - 初始化 Git 仓库并设置远端 origin
-- 修改 `index.html` 或 `server.py` 后自动热更新
+- 重新构建页面或修改 `server.py` 后自动热更新
 
 ## 运行环境
 
 - macOS（跟随当前会话依赖辅助功能权限）
 - Python 3（只用标准库）
 - Git
-- 生成提交信息需要本地 `http://127.0.0.1:3456/v1/messages` 上有兼容 Anthropic Messages API 的服务
+- Node.js 20.19+ 或 22.12+（只在构建前端时需要）
+- 生成提交信息使用 GPT 5.6 Luna，需要本地 `http://127.0.0.1:3456/v1/messages` 上有兼容 Anthropic Messages API 的服务
 
 ## 启动
 
@@ -27,6 +28,14 @@
 ```bash
 swiftc -O claude-session.swift -o claude-session
 ```
+
+构建前端（Vue 3 + Vite + TypeScript，需要 Node 20.19+ 或 22.12+）：
+
+```bash
+cd web && npm install && npm run build
+```
+
+构建产物在 `web/dist`，由 `server.py` 直接提供；重新构建后已打开的页面会自动刷新。
 
 启动服务：
 
@@ -51,11 +60,26 @@ python3 server.py --port 4368
 
 服务启动时会把 `ensure-launch-entry.py` 注册为 Claude Code 的 SessionStart 钩子。每次会话开始，它会往项目的 `.claude/launch.json` 里加一条"Git 工作台"入口（指向 `http://127.0.0.1:4368`），这样在 Claude 桌面端的预览面板里就能直接打开面板。已有的入口不会被修改。
 
+## 前端开发
+
+先让 `server.py` 在 4368 端口运行，再启动 Vite 开发服务器（热更新，`/api` 转发给 `server.py`）：
+
+```bash
+cd web && npm run dev
+```
+
+然后打开 <http://localhost:5173>。改完后运行 `npm run build` 更新 4368 端口上的页面。
+
 ## 文件说明
 
 | 文件 | 作用 |
 | --- | --- |
-| `server.py` | HTTP 服务和全部 Git 操作 |
-| `index.html` | 面板页面 |
+| `server.py` | HTTP 服务和全部 Git 操作，提供 `web/dist` 里的页面 |
+| `web/src/App.vue` | 页面布局和顶栏 |
+| `web/src/components/` | 各面板：仓库、提交、更改、提交图、差异、冲突编辑器，以及对话框、下拉框、悬停卡片 |
+| `web/src/actions.ts` | 面板触发的全部操作（调用 `/api`） |
+| `web/src/store.ts` | 共享状态、`call()` 和忙碌状态 |
+| `web/src/hot.ts` | 跟随前台项目、热更新和刷新后恢复视图 |
+| `web/src/lib/` | 语法高亮、补丁解析、提交图布局、格式化 |
 | `claude-session.swift` | 读取 Claude 桌面端当前会话 ID、前台应用的辅助程序 |
 | `ensure-launch-entry.py` | Claude Code SessionStart 钩子，写入 `.claude/launch.json` 入口 |

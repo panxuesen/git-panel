@@ -1,5 +1,7 @@
 // Shapes of what server.py returns. Only the fields the page reads are listed.
 export interface FileEntry { code: string; path: string; old: string }
+export interface TreeEntry { name: string; path: string; kind: 'dir' | 'file' }
+export interface FileContent { content: string; binary: boolean; tooLarge: boolean; size: number }
 export interface Branch {
   name: string; upstream: string; upstreamRef: string; remote: string; track: string
   current: boolean; elsewhere: string; date: string
@@ -59,6 +61,7 @@ export interface ConflictView {
 export interface DiffView {
   title: string; sub?: string
   patch?: string; partial?: boolean; binary?: boolean; tooLarge?: boolean
+  content?: string; fileView?: boolean; size?: number
   blame?: BlameCtx
   conflict?: ConflictView
 }

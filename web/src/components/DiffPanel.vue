@@ -32,8 +32,15 @@ const body = computed(() => {
   const x = d.value
   if (!x) return { kind: 'empty' as const, text: '点击左侧的文件查看差异。' }
   if (x.conflict) return { kind: 'conflict' as const }
-  if (x.tooLarge) return { kind: 'empty' as const, text: '文件过大，不显示内容。' }
-  if (x.binary) return { kind: 'empty' as const, text: '二进制文件，无法显示文本差异。' }
+  if (x.tooLarge) return { kind: 'empty' as const, text: x.fileView ? '文件超过 2 MB，不显示内容。' : '文件过大，不显示内容。' }
+  if (x.binary) return { kind: 'empty' as const, text: x.fileView ? '二进制文件，无法显示文本内容。' : '二进制文件，无法显示文本差异。' }
+  if (x.fileView) {
+    const lines = (x.content || '').split('\n')
+    const P = painter(x.title, lines.length)
+    const state = P.start(lines)
+    const html = lines.map((line, i) => `<tr><td class="n">${i + 1}</td><td class="code">${P.line(line, state)}</td></tr>`).join('')
+    return { kind: 'file' as const, html }
+  }
   const hunks = parsePatch(x.patch || '')
   if (!hunks.length) {
     const meta = (x.patch || '').split('\n').filter(l => /^(old mode|new mode|similarity|rename|copy)/.test(l)).join('\n')
@@ -219,7 +226,7 @@ defineExpose({ redrawSoon })
   <section id="diff-panel" class="diff-panel">
     <div class="head">
       <span id="diff-title" :title="d?.title">{{ d?.title || '差异' }}</span><span id="diff-sub">{{ sub }}</span>
-      <div class="seg push" role="group" aria-label="差异视图">
+      <div v-if="!d?.fileView" class="seg push" role="group" aria-label="差异视图">
         <button id="mode-split" :aria-pressed="app.diffMode === 'split'" @click="setDiffMode('split')">并排</button>
         <button id="mode-unified" :aria-pressed="app.diffMode === 'unified'" @click="setDiffMode('unified')">合并</button>
       </div>
@@ -228,6 +235,7 @@ defineExpose({ redrawSoon })
       <div id="diff-view" ref="view" class="scroll" @click="onClick" @scroll.passive="placeThumb(); hideBlame()">
         <div v-if="body.kind === 'empty'" class="placeholder">{{ body.text }}</div>
         <ConflictEditor v-else-if="body.kind === 'conflict'" :v="d!.conflict!" />
+        <table v-else-if="body.kind === 'file'" class="diff file-content" v-html="body.html"></table>
         <template v-else>
           <div v-if="body.partial" class="diff-note">差异过大，只显示部分内容（上下文已缩减）。</div>
           <table class="diff" :class="{ split: body.split }" v-html="body.html"></table>

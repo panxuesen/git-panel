@@ -6,7 +6,7 @@ import { hideTip } from './ui/tip'
 import { baseName, hasUnstaged, isConflict, shortDate, trackBadges } from './lib/format'
 import { prefs } from './lib/storage'
 import type { DdItem } from './ui/dropdown'
-import type { CommitDetail, ConflictView, Pushed, Repo, Snapshot } from './lib/types'
+import type { CommitDetail, ConflictView, FileContent, Pushed, Repo, Snapshot, TreeEntry } from './lib/types'
 
 /* ---------- selected repository ---------- */
 export function render(s: Snapshot) {
@@ -55,6 +55,21 @@ export async function refreshRepos(result?: any) {
 
 /* ---------- diff panel ---------- */
 export function clearDiff() { app.diff = null; app.activeKey = '' }
+
+export async function listRepoDir(repo: string, path: string): Promise<TreeEntry[]> {
+  return call('list_dir', { repo, path })
+}
+
+export async function openRepoFile(repo: string, path: string) {
+  const key = 'file:' + repo + ':' + path
+  app.activeKey = key
+  const result = await call<FileContent>('read_file', { repo, path })
+  if (app.activeKey !== key) return
+  app.diff = {
+    title: path, sub: baseName(repo) + ' · 文件内容', fileView: true,
+    content: result.content, binary: result.binary, tooLarge: result.tooLarge, size: result.size,
+  }
+}
 
 export function setDiffMode(mode: 'unified' | 'split') {
   app.diffMode = mode

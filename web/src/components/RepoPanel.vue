@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue'
-import { initRepo, REPO_ACTIONS, runBatch, runRepoAction, selectRepo, type RepoAction } from '../actions'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, reactive, ref } from 'vue'
+import { initRepo, listRepoDir, openRepoFile, REPO_ACTIONS, runBatch, runRepoAction, selectRepo, type RepoAction } from '../actions'
 import { baseName } from '../lib/format'
-import type { Repo } from '../lib/types'
+import type { Repo, TreeEntry } from '../lib/types'
 import { app } from '../store'
 import { armOrFire, isArmed } from '../ui/armed'
 import { closeDropdown, dd, ddIsOpen, moveDropdownAnchor, openDropdown, type DdConfig } from '../ui/dropdown'
 import { usePanel } from '../ui/panel'
 import { colDrag, onColDragEnd } from '../ui/colDrag'
 import { openRepoPicker, picker, pickerOpen, PICKERS } from '../ui/repoPicker'
+import RepoTree from './RepoTree.vue'
 
 const { open, toggle } = usePanel('repo')
 const list = ref<HTMLElement>()
@@ -34,6 +35,45 @@ const scopeText = computed(() => {
 })
 
 const changesOf = (r: Repo) => r.changes ?? r.files?.length ?? 0
+
+/* ---------- repository file trees ---------- */
+type TreeState = { open: Set<string>; loaded: Set<string>; loading: Set<string>; entries: Map<string, TreeEntry[]>; error: Map<string, string> }
+const trees = reactive(new Map<string, TreeState>())
+function treeFor(repo: string) {
+  let tree = trees.get(repo)
+  if (!tree) {
+    tree = reactive({ open: new Set<string>(), loaded: new Set<string>(), loading: new Set<string>(), entries: new Map<string, TreeEntry[]>(), error: new Map<string, string>() }) as TreeState
+    trees.set(repo, tree)
+  }
+  return tree
+}
+function childEntries(repo: string, path: string) { return treeFor(repo).entries.get(path) || [] }
+async function toggleTree(r: Repo) {
+  const tree = treeFor(r.path)
+  if (tree.open.has('')) { tree.open.delete(''); return }
+  tree.open.add('')
+  if (!tree.loaded.has('')) await loadDir(r.path, '')
+}
+async function toggleDir(repo: string, path: string) {
+  const tree = treeFor(repo)
+  if (tree.open.has(path)) { tree.open.delete(path); return }
+  tree.open.add(path)
+  if (!tree.loaded.has(path)) await loadDir(repo, path)
+}
+async function loadDir(repo: string, path: string) {
+  const tree = treeFor(repo)
+  if (tree.loading.has(path)) return
+  tree.loading.add(path); tree.error.delete(path)
+  try { tree.entries.set(path, await listRepoDir(repo, path)); tree.loaded.add(path) }
+  catch (e) { tree.error.set(path, (e as Error).message) }
+  finally { tree.loading.delete(path) }
+}
+async function viewFile(repo: string, path: string) {
+  try {
+    if (app.repo !== repo) await selectRepo(repo)
+    await openRepoFile(repo, path)
+  } catch (e) { app.notice = { text: (e as Error).message, ok: false } }
+}
 
 /* ---------- row actions ---------- */
 // 推送 and 升级版本号 change things, so they take a second click within 6 seconds.
@@ -165,8 +205,9 @@ function openMore(r: Repo, e: MouseEvent) {
                 @click.stop="initRepo">初始化 Git 仓库</button>
       </div>
       <div v-for="r in shown" v-else :key="r.path" class="repo-row" :class="{ selected: app.repo === r.path }">
-        <button class="repo-line" :aria-pressed="app.repo === r.path" :disabled="app.busy"
-                :title="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="selectRepo(r.path)">
+        <button class="repo-line" :aria-pressed="app.repo === r.path" :aria-expanded="treeFor(r.path).open.has('')" :disabled="app.busy"
+                :title="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="toggleTree(r)">
+          <span class="repo-tree-caret" aria-hidden="true">{{ treeFor(r.path).open.has('') ? '▾' : '▸' }}</span>
           <strong>{{ baseName(r.path) }}</strong><small>{{ r.branch || '未检出分支' }}</small>
           <em v-if="changesOf(r)" class="repo-dirty" :title="changesOf(r) + ' 个文件有未提交的改动'">{{ changesOf(r) }}</em>
           <span>{{ r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : '' }}</span>
@@ -183,6 +224,13 @@ function openMore(r: Repo, e: MouseEvent) {
                   :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ isArmed('repo:' + r.path + '|' + a.key) ? '确认？' : a.label }}</button>
           <button class="mini repo-act repo-more" data-more="1" title="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
                   aria-haspopup="listbox" :aria-expanded="ddIsOpen('repo-more', r.path)" hidden @click.stop="openMore(r, $event)">⋯</button>
+        </div>
+        <div v-if="treeFor(r.path).open.has('')" class="repo-tree" role="tree" :aria-label="baseName(r.path) + ' 文件'">
+          <div v-if="treeFor(r.path).error.get('')" class="tree-message">{{ treeFor(r.path).error.get('') }}</div>
+          <div v-else-if="treeFor(r.path).loading.has('')" class="tree-message">正在读取目录…</div>
+          <RepoTree v-else :repo="r.path" parent="" :depth="0" :entries="childEntries(r.path, '')"
+                    :open="treeFor(r.path).open" :loading="treeFor(r.path).loading" :errors="treeFor(r.path).error"
+                    :children="childEntries" :active-key="app.activeKey" @toggle="toggleDir" @file="viewFile" />
         </div>
       </div>
     </div>

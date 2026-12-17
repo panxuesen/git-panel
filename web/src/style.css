@@ -47,6 +47,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:8px;p
 /* One line per repository: name, then branch, then ahead/behind on the right. */
 .repo-line{flex:1 1 min(220px,100%);min-width:0;text-align:left;display:flex;align-items:baseline;gap:6px;background:transparent;border:0;border-radius:5px;padding:2px 4px}
 .repo-line:hover:not(:disabled){background:transparent}
+.repo-line span.repo-tree-caret{flex:none;margin-left:0;width:10px;color:var(--muted);font:10px system-ui}
 .repo-line strong{font-size:12.5px;font-weight:600;flex:0 1 auto;min-width:40px}
 .repo-row.selected .repo-line strong{color:var(--accent)}
 .repo-line strong,.repo-line small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -79,6 +80,17 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:8px;p
 .repo-batch button{white-space:nowrap}
 .repo-batch button.loading,#scope-toggle.loading{padding-left:22px}
 .repo-batch button.loading::before,#scope-toggle.loading::before{left:7px}
+.repo-tree{flex:1 0 100%;min-width:0;border-top:1px solid var(--line);padding:4px 0 1px;max-height:320px;overflow:auto}
+.tree-level{min-width:max-content}
+.tree-item{display:flex;width:100%;min-width:100%;align-items:center;gap:4px;border:0;border-radius:3px;background:transparent;padding:2px 6px;text-align:left;font:11.5px/1.45 var(--mono);color:#c7d3d0}
+.tree-item:hover:not(:disabled){background:var(--hover);border:0}
+.tree-item.active{background:#214139;color:var(--accent)}
+.tree-caret{width:10px;flex:none;color:#788c89;font:10px system-ui}
+.tree-icon{width:10px;flex:none;color:#7f9b95;text-align:center}
+.tree-item[aria-expanded] .tree-icon{color:#d4b66f}
+.tree-name{white-space:nowrap}
+.tree-loading{margin-left:auto;padding-left:12px;color:var(--muted);font:10.5px system-ui}
+.tree-message{padding:4px 8px;color:var(--muted);font:11px system-ui;white-space:normal}
 
 .branch-bar{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;min-width:0}
 .b-repo{font-weight:600;font-size:13px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -206,6 +218,9 @@ section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 
 table.diff{border-collapse:collapse;width:100%;table-layout:fixed}
 table.diff td{padding:0 8px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
 table.diff td.code{color:#d4d4d4}
+table.file-content{table-layout:auto;width:max-content;min-width:100%}
+table.file-content td.n{position:sticky;left:0;background:#0f1416;border-right:1px solid var(--line);min-width:42px}
+table.file-content td.code{white-space:pre;overflow-wrap:normal;min-width:max-content;padding-right:24px}
 /* syntax colours: VS Code Dark+ */
 .hl-com{color:#6a9955}.hl-str{color:#ce9178}.hl-num{color:#b5cea8}.hl-kw{color:#569cd6}.hl-ctl{color:#c586c0}
 .hl-fn{color:#dcdcaa}.hl-type{color:#4ec9b0}.hl-var,.hl-key,.hl-attr{color:#9cdcfe}.hl-re{color:#d16969}

@@ -414,6 +414,65 @@ def untracked_patch(repo, path):
     return finish_patch(text)
 
 
+MAX_FILE_VIEW = 2 * 1024 * 1024
+MAX_DIR_ENTRIES = 2000
+
+
+def repo_child(repo, value, *, allow_root=False):
+    """Resolve a user-supplied repository-relative path without allowing escape or .git access."""
+    if not isinstance(value, str) or '\x00' in value:
+        raise ValueError('无效的路径')
+    rel = Path(value)
+    if rel.is_absolute() or any(part in ('', '.', '..', '.git') for part in rel.parts):
+        if not (allow_root and value == ''):
+            raise ValueError('无效的路径')
+    base = Path(repo).resolve()
+    full = (base / rel).resolve()
+    if not full.is_relative_to(base) or full == base and not allow_root:
+        raise ValueError('无效的路径')
+    return full
+
+
+def list_repo_dir(repo, value):
+    full = repo_child(repo, value, allow_root=True)
+    if not full.is_dir():
+        raise ValueError('目录不存在或已变化')
+    entries = []
+    try:
+        children = list(full.iterdir())
+    except OSError as exc:
+        raise ValueError('无法读取该目录') from exc
+    if len(children) > MAX_DIR_ENTRIES:
+        raise ValueError(f'目录项目超过 {MAX_DIR_ENTRIES} 个，无法展开')
+    base = Path(repo).resolve()
+    for child in children:
+        if child.name == '.git' or child.is_symlink():
+            continue
+        try:
+            is_dir, is_file = child.is_dir(), child.is_file()
+        except OSError:
+            continue
+        if not (is_dir or is_file):
+            continue
+        entries.append({'name': child.name, 'path': child.relative_to(base).as_posix(),
+                        'kind': 'dir' if is_dir else 'file'})
+    entries.sort(key=lambda item: (item['kind'] != 'dir', item['name'].casefold(), item['name']))
+    return entries
+
+
+def read_repo_file(repo, value):
+    full = repo_child(repo, value)
+    if not full.is_file():
+        raise ValueError('文件不存在或已变化')
+    size = full.stat().st_size
+    if size > MAX_FILE_VIEW:
+        return {'content': '', 'tooLarge': True, 'binary': False, 'size': size}
+    data = full.read_bytes()
+    binary = b'\x00' in data[:8192]
+    return {'content': '' if binary else data.decode('utf-8', 'replace'),
+            'tooLarge': False, 'binary': binary, 'size': size}
+
+
 def resolve_commit(repo, value):
     if not isinstance(value, str) or not re.fullmatch(r'[0-9a-fA-F]{7,64}', value):
         raise ValueError('无效的提交')
@@ -1514,6 +1573,10 @@ def local_action(op, repo, data):
     if True:
         if op == 'status':
             return snapshot(repo)
+        if op == 'list_dir':
+            return list_repo_dir(repo, data.get('path', ''))
+        if op == 'read_file':
+            return read_repo_file(repo, data.get('path'))
         if op == 'diff':
             path = data.get('path')
             current = {f['path']: f for f in status_files(repo)}

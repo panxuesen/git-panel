@@ -1,0 +1,42 @@
+<script setup lang="ts">
+import type { TreeEntry } from '../lib/types'
+
+const props = defineProps<{
+  repo: string
+  parent: string
+  depth: number
+  entries: TreeEntry[]
+  open: Set<string>
+  loading: Set<string>
+  errors: Map<string, string>
+  children: (repo: string, path: string) => TreeEntry[]
+  activeKey: string
+}>()
+const emit = defineEmits<{
+  toggle: [repo: string, path: string]
+  file: [repo: string, path: string]
+}>()
+</script>
+
+<template>
+  <div class="tree-level" role="group">
+    <template v-for="entry in entries" :key="entry.path">
+      <button class="tree-item" :class="{ active: activeKey === 'file:' + repo + ':' + entry.path }"
+              :style="{ paddingLeft: (depth * 14 + 6) + 'px' }"
+              :aria-expanded="entry.kind === 'dir' ? open.has(entry.path) : undefined"
+              :title="entry.path"
+              @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)">
+        <span class="tree-caret" aria-hidden="true">{{ entry.kind === 'dir' ? (open.has(entry.path) ? '▾' : '▸') : '' }}</span>
+        <span class="tree-icon" aria-hidden="true">{{ entry.kind === 'dir' ? '▰' : '·' }}</span>
+        <span class="tree-name">{{ entry.name }}</span>
+        <span v-if="loading.has(entry.path)" class="tree-loading">读取中…</span>
+      </button>
+      <template v-if="entry.kind === 'dir' && open.has(entry.path)">
+        <div v-if="errors.get(entry.path)" class="tree-message" :style="{ paddingLeft: ((depth + 1) * 14 + 6) + 'px' }">{{ errors.get(entry.path) }}</div>
+        <RepoTree v-else :repo="repo" :parent="entry.path" :depth="depth + 1" :entries="children(repo, entry.path)"
+                  :open="open" :loading="loading" :errors="errors" :children="children" :active-key="activeKey"
+                  @toggle="(r, p) => emit('toggle', r, p)" @file="(r, p) => emit('file', r, p)" />
+      </template>
+    </template>
+  </div>
+</template>

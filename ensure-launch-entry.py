@@ -17,7 +17,7 @@ ENTRY = {'name': NAME, 'url': 'http://127.0.0.1:4368'}
 def session_folder():
     folder = None
     try:
-        folder = json.load(sys.stdin).get('cwd')
+        folder = json.load(sys.stdin.buffer).get('cwd')
     except (ValueError, AttributeError):
         pass
     folder = folder or os.environ.get('CLAUDE_PROJECT_DIR')

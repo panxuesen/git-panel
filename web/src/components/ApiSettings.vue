@@ -3,13 +3,15 @@ import { ref } from 'vue'
 import { call } from '../store'
 
 const dialog = ref<HTMLDialogElement>()
-const config = ref({ protocol: 'anthropic', base_url: '', model: '', api_key: '' })
+const defaultConfig = () => ({ protocol: 'openai', base_url: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', api_key: '' })
+const config = ref(defaultConfig())
 const busy = ref(false)
 const status = ref('')
 const error = ref(false)
 
 async function open() {
   status.value = ''
+  config.value = defaultConfig()
   busy.value = true
   dialog.value?.showModal()
   try {

@@ -1,5 +1,7 @@
 ﻿param([switch]$Start, [switch]$NonInteractive)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$env:PYTHONUTF8 = '1'
 Set-Location $PSScriptRoot
 
 function Refresh-Path {
@@ -19,24 +21,57 @@ function Install-Tool($Id) {
     if ($LASTEXITCODE -ne 0) { throw "安装 $Id 失败，请检查 winget 输出。" }
     Refresh-Path
 }
-function Test-Command($Name) {
-    if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { return $false }
-    & $Name --version *> $null
-    return ($LASTEXITCODE -eq 0)
+function Find-Git {
+    $current = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+    foreach ($item in @(Get-Command git.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
+        $version = & $item.Source --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$version" -match 'git version (\d+)\.(\d+)') {
+            if ([int]$Matches[1] -gt 2 -or ([int]$Matches[1] -eq 2 -and [int]$Matches[2] -ge 38)) {
+                if (-not $current -or $current.Source -ne $item.Source) { $env:Path = "$(Split-Path -Parent $item.Source);$env:Path" }
+                return $true
+            }
+        }
+    }
+    return $false
+}
+function Test-Python($Command, $Arguments) {
+    try {
+        $result = & $Command @Arguments -c 'import sys, sqlite3, ssl; assert sys.version_info >= (3,9); print(sys.executable)' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) { return @{ Command = [string]$result; Arguments = @() } }
+    } catch { }
+    return $null
 }
 function Find-Python {
-    foreach ($candidate in @('py', 'python', 'python3')) {
-        if (-not (Get-Command $candidate -ErrorAction SilentlyContinue)) { continue }
-        $argsList = @()
-        if ($candidate -eq 'py') { $argsList += '-3' }
-        & $candidate @argsList -c 'import sys, sqlite3, ssl; sys.exit(sys.version_info < (3,9))' *> $null
-        if ($LASTEXITCODE -eq 0) { return @{ Command = $candidate; Arguments = $argsList } }
+    $launcher = Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($launcher) {
+        foreach ($version in @('-3', '-3.14', '-3.13', '-3.12', '-3.11', '-3.10', '-3.9')) {
+            $found = Test-Python $launcher.Source @($version)
+            if ($found) { return $found }
+        }
+    }
+    foreach ($name in @('python.exe', 'python3.exe')) {
+        foreach ($item in @(Get-Command $name -All -CommandType Application -ErrorAction SilentlyContinue)) {
+            # Skip the Microsoft Store installation alias.
+            if ($item.Source -like '*\Microsoft\WindowsApps\*') { continue }
+            $found = Test-Python $item.Source @()
+            if ($found) { return $found }
+        }
+    }
+    $locations = @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles")
+    foreach ($location in $locations) {
+        foreach ($folder in @(Get-ChildItem -LiteralPath $location -Directory -Filter 'Python*' -ErrorAction SilentlyContinue)) {
+            $exe = Join-Path $folder.FullName 'python.exe'
+            if (Test-Path -LiteralPath $exe) {
+                $found = Test-Python $exe @()
+                if ($found) { return $found }
+            }
+        }
     }
     return $null
 }
 Refresh-Path
-if (-not (Test-Command 'git')) { Install-Tool 'Git.Git' }
-if (-not (Test-Command 'git')) { throw 'Git 仍不可用，请重新打开 PowerShell。' }
+if (-not (Find-Git)) { Install-Tool 'Git.Git' }
+if (-not (Find-Git)) { throw 'Git 2.38+ 仍不可用，请重新打开 PowerShell。' }
 $python = Find-Python
 if (-not $python) {
     Install-Tool 'Python.Python.3.13'

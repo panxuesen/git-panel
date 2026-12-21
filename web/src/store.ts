@@ -1,6 +1,7 @@
 // Page state shared by every panel, the API call and the busy wrapper.
 import { reactive } from 'vue'
 import { prefs, sessionPrefs, readJson } from './lib/storage'
+import { baseName } from './lib/format'
 import type { CommitDetail, DiffView, Repo, Scope, Snapshot } from './lib/types'
 
 export const app = reactive({
@@ -16,6 +17,7 @@ export const app = reactive({
   codexProjects: [] as { id: string; name: string }[],
   filter: '',
   message: '',                        // the commit message box
+  generatedMessage: null as null | { message: string; repo: string; tree: string; head: string; branch: string },
   notice: { text: '', ok: false },
   remote: '',                         // remote picked in the commit panel
   remoteFor: '',                      // repository that pick belongs to
@@ -46,8 +48,8 @@ export async function call<T = any>(op: string, args: Record<string, unknown> = 
       codexProject: app.codexProject, ...args,
     }),
   })
-  const body = await response.json()
-  if (body.error) throw new Error(body.error)
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body || body.error) throw new Error(body?.error || '工作台请求失败（HTTP ' + response.status + '）')
   return body.data
 }
 
@@ -68,7 +70,7 @@ export function run<A extends unknown[]>(fn: (...args: A) => unknown) {
   }
 }
 
-export const repoName = () => app.state?.path.split('/').at(-1) || ''
+export const repoName = () => baseName(app.state?.path || '')
 
 export function savePanels() { prefs.setItem('gp-panels', JSON.stringify(app.panels)) }
 export function saveCollapsed() { prefs.setItem('gp-collapsed', JSON.stringify([...app.collapsed])) }

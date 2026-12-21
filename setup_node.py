@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 import urllib.request
 import zipfile
 
@@ -168,8 +169,15 @@ def download_node():
             existing_bin = destination if WINDOWS else destination / 'bin'
             if probe(existing_bin):
                 return existing_bin
-            raise RuntimeError(f'本地 Node.js 缓存不可用，请移除后重试：{destination}')
-        extracted.rename(destination)
+            # Keep a broken cache untouched while making the verified runtime usable.
+            destination = NODE_CACHE / (name + '-repair-' + uuid.uuid4().hex[:8])
+        try:
+            extracted.rename(destination)
+        except FileExistsError:
+            existing_bin = destination if WINDOWS else destination / 'bin'
+            if probe(existing_bin):
+                return existing_bin
+            raise
         return destination if WINDOWS else destination / 'bin'
 
 

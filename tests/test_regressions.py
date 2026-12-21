@@ -1,0 +1,260 @@
+"""Regression checks use only temporary repositories and local mock API responses."""
+import hashlib
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+import server
+import setup_env
+import setup_node
+
+
+class GitOperations(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='git-panel-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / 'local'
+        self.repo.mkdir()
+        self.git('init', '--initial-branch=main')
+        self.git('config', 'user.name', '测试用户')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'commit.gpgsign', 'false')
+
+    def git(self, *args):
+        return server.git(str(self.repo), *args).strip()
+
+    def op(self, name, **data):
+        return server.local_action(name, str(self.repo), data)
+
+    def write(self, text, name='中文.txt'):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def commit_file(self, text, message='commit'):
+        self.write(text)
+        self.git('add', '-A')
+        self.git('commit', '-m', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def bare(self, name):
+        path = self.root / (name + '.git')
+        path.mkdir()
+        server.git(str(path), 'init', '--bare')
+        self.git('remote', 'add', name, str(path))
+        return path
+
+    def test_unborn_unstage_and_draft(self):
+        file = self.write('第一版\n')
+        self.op('stage', paths=[file.name])
+        self.write('第二版\n')
+        state = self.op('unstage', paths=[file.name])
+        self.assertEqual(file.read_text(encoding='utf-8'), '第二版\n')
+        self.assertEqual(state['files'][0]['code'], '??')
+        self.op('stage', paths=[file.name])
+        with patch.object(server, 'ai_complete', return_value='feat: 初始提交') as complete:
+            draft = self.op('draft')
+            self.assertIn('第二版', complete.call_args.args[1])
+        self.assertEqual(draft['head'], '')
+        state = self.op('commit', **draft)
+        self.assertTrue(state['head'])
+        self.assertEqual(state['files'], [])
+
+    def test_snapshot_tracks_refs_without_false_refresh(self):
+        self.commit_file('initial\n')
+        self.git('branch', 'same')
+        old = self.op('status')['workspaceVersion']
+        self.assertEqual(old, self.op('status')['workspaceVersion'])
+        self.git('switch', 'same')
+        self.assertNotEqual(old, self.op('status')['workspaceVersion'])
+        self.write('stage one\n')
+        self.op('stage', paths=['中文.txt'])
+        old = self.op('status')['workspaceVersion']
+        self.write('stage two\n')
+        self.op('stage', paths=['中文.txt'])
+        self.assertNotEqual(old, self.op('status')['workspaceVersion'])
+
+    def test_draft_rejects_index_change_during_request(self):
+        self.commit_file('initial\n')
+        self.write('requested\n')
+        self.git('add', '-A')
+
+        def edit_index(_config, prompt):
+            self.assertIn('requested', prompt)
+            self.write('changed concurrently\n')
+            self.git('add', '-A')
+            return 'feat: stale'
+
+        with patch.object(server, 'ai_complete', side_effect=edit_index):
+            with self.assertRaisesRegex(ValueError, '已变化'):
+                self.op('draft')
+
+    def test_push_uses_intended_branch_and_upstream(self):
+        self.commit_file('initial\n')
+        self.git('branch', 'other')
+        expected = self.commit_file('main\n')
+        self.git('switch', 'other')
+        self.commit_file('other\n')
+        origin = self.bare('origin')
+        self.assertTrue(server.push_one(str(self.repo), 'origin', 'main', set_upstream=True)['ok'])
+        self.assertEqual(server.git(str(origin), 'rev-parse', 'refs/heads/main').strip(), expected)
+        self.assertEqual(self.git('config', 'branch.main.merge'), 'refs/heads/main')
+        self.git('switch', 'main')
+        second = self.bare('second')
+        self.write('both remotes\n')
+        result = server.repo_push(str(self.repo), {'branch': 'main', 'allRemotes': True, 'message': 'feat: both'})
+        self.assertTrue(all(item['ok'] for item in result['pushed']))
+        for remote in (origin, second):
+            self.assertEqual(server.git(str(remote), 'rev-parse', 'refs/heads/main').strip(), result['head'])
+
+    def test_rollback_preserves_ignored_parent(self):
+        self.write('old', 'dir/file')
+        self.git('add', '-A')
+        self.git('commit', '-m', 'old')
+        old = self.git('rev-parse', 'HEAD')
+        (self.repo / 'dir/file').unlink()
+        (self.repo / 'dir').rmdir()
+        self.write('dir\n', '.gitignore')
+        self.git('add', '-A')
+        self.git('commit', '-m', 'new')
+        ignored = self.write('keep this', 'dir')
+        with self.assertRaisesRegex(ValueError, '被忽略文件'):
+            self.op('rollback', commit=old)
+        self.assertEqual(ignored.read_text(encoding='utf-8'), 'keep this')
+
+    def test_merge_conflict_resolve_and_stash(self):
+        self.commit_file('original\n')
+        self.git('branch', 'incoming')
+        self.commit_file('ours\n')
+        self.git('switch', 'incoming')
+        self.commit_file('theirs\n')
+        self.git('switch', 'main')
+        result = server.merge_into_current(str(self.repo), {
+            'kind': 'local', 'source': 'incoming', 'branch': 'main', 'allowConflicts': True,
+        })
+        self.assertEqual(result['merged']['mode'], 'conflict')
+        view = self.op('conflict_view', path='中文.txt')
+        self.assertEqual(view['blocks'], 1)
+        self.op('conflict_resolve', path='中文.txt', choice='incoming', index='all', sha=view['sha'])
+        self.op('conflict_mark', path='中文.txt')
+        result = self.op('merge_commit')
+        self.assertFalse(result['merging'])
+        self.assertEqual((self.repo / '中文.txt').read_text(encoding='utf-8'), 'theirs\n')
+        self.write('uncommitted\n')
+        self.write('new file\n', 'another.txt')
+        self.assertEqual(self.op('stash')['files'], [])
+        result = self.op('stash_pop')
+        self.assertEqual(len(result['files']), 2)
+
+    def test_version_rollback_and_blame(self):
+        first = self.commit_file('first\n')
+        self.commit_file('second\n')
+        self.assertEqual(self.op('commit_detail', commit=first)['files'][0]['path'], '中文.txt')
+        self.assertFalse(self.op('blame', source='commit', commit=first, side='new', line=1, path='中文.txt')['uncommitted'])
+        result = self.op('rollback', commit=first)
+        self.assertEqual(result['rolledBack']['files'], 1)
+        self.assertIn('first', self.op('diff', path='中文.txt')['patch'])
+        self.op('discard', paths=['中文.txt'])
+        self.assertEqual(self.op('status')['files'], [])
+        self.write('{"version":"1.2.3"}\n', 'package.json')
+        result = server.bump_version(str(self.repo))
+        self.assertEqual(result['bumped']['to'], '1.2.4')
+
+
+class StartupChecks(unittest.TestCase):
+    def test_node_compatibility(self):
+        for value in ('v20.19.0', 'v22.12.0', 'v24.0.0'):
+            self.assertTrue(setup_node.compatible(value))
+        for value in ('v18.20.0', 'v20.18.0', 'v21.9.0', 'v22.11.0'):
+            self.assertFalse(setup_node.compatible(value))
+
+    def test_node_reuses_compatible_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / 'old'
+            usable = Path(directory) / 'usable'
+            with patch.dict(os.environ), patch.object(
+                setup_node, 'candidate_dirs', return_value=[old, usable]
+            ), patch.object(setup_node, 'probe', side_effect=[None, 'v22.12.0']), patch.object(
+                setup_node, 'download_node', side_effect=AssertionError('已有兼容版本，不应下载')
+            ):
+                setup_node.prepare_node()
+                self.assertEqual(os.environ['PATH'].split(os.pathsep)[0], str(usable.resolve()))
+
+    def test_windows_node_download_recovers_bad_cache(self):
+        name = 'node-v22.24.0-win-x64'
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            archive.writestr(name + '/node.exe', b'node')
+            archive.writestr(name + '/npm.cmd', b'npm')
+        data = buffer.getvalue()
+        digest = hashlib.sha256(data).hexdigest()
+
+        def download(url, destination=None):
+            if destination is None:
+                return f'{digest}  {name}.zip\n'.encode()
+            destination.write_bytes(data)
+            return digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            (cache / name).mkdir()
+            with patch.object(setup_node, 'NODE_CACHE', cache), patch.object(
+                setup_node, 'WINDOWS', True
+            ), patch.object(setup_node, 'distribution_platform', return_value='win-x64'), patch.object(
+                setup_node, 'fetch', side_effect=download
+            ), patch.object(setup_node, 'probe', side_effect=lambda folder: 'v22.24.0' if (folder / 'node.exe').exists() else None):
+                repaired = setup_node.download_node()
+            self.assertTrue((repaired / 'node.exe').is_file())
+            self.assertNotEqual(repaired, cache / name)
+
+    def test_windows_netstat_fallback(self):
+        output = ('  TCP    127.0.0.1:4368  0.0.0.0:0  LISTENING  42\n'
+                  '  TCP    127.0.0.1:4368  127.0.0.1:10000  ESTABLISHED  43\n'
+                  '  TCP    [::]:4368  [::]:0  LISTENING  44\n')
+        responses = [subprocess.CompletedProcess([], 1, '', 'unsupported'),
+                     subprocess.CompletedProcess([], 0, output, '')]
+        with patch.object(setup_env.os, 'name', 'nt'), patch.object(setup_env.subprocess, 'run', side_effect=responses):
+            self.assertEqual(setup_env.listening_pids(4368), {42, 44})
+
+    def test_incomplete_ai_response_recovery(self):
+        config = dict(server.AI_DEFAULT, base_url='http://localhost:9999/v1')
+        payload = json.dumps({'choices': [{'message': {'content': 'docs: 测试'}}]}).encode()
+
+        class Broken(io.BytesIO):
+            def read(self, *args):
+                raise http.client.IncompleteRead(self.getvalue(), 20)
+
+        with patch.object(server.urllib.request, 'urlopen', return_value=Broken(payload)) as provider:
+            self.assertEqual(server.ai_complete(config, 'test'), 'docs: 测试')
+            self.assertEqual(provider.call_count, 1)
+        with patch.object(server.urllib.request, 'urlopen', side_effect=[Broken(payload[:12]), io.BytesIO(payload)]) as provider:
+            self.assertEqual(server.ai_complete(config, 'test'), 'docs: 测试')
+            self.assertEqual(provider.call_count, 2)
+
+    def test_api_config_utf8_and_validation(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            server, 'AI_CONFIG', Path(directory) / 'ai.json'
+        ):
+            config = server.validate_ai_config({
+                'protocol': 'openai', 'base_url': 'https://example.com/v1/',
+                'model': '测试模型', 'api_key': '',
+            })
+            server.save_ai_config(config)
+            self.assertEqual(server.ai_config(), config)
+            with self.assertRaises(ValueError):
+                server.validate_ai_config(dict(config, base_url='https://example.com:99999/v1'))
+            with self.assertRaises(ValueError):
+                server.validate_ai_config([])
+
+
+if __name__ == '__main__':
+    unittest.main()

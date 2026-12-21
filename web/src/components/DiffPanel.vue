@@ -90,7 +90,7 @@ async function onClick(e: MouseEvent) {
   tag.className = 'blame loading'
   tag.textContent = '正在读取提交信息…'
   target.append(tag)
-  const key = JSON.stringify([ctx, side, line])
+  const key = JSON.stringify([ctx, side, line, ctx.source === 'commit' ? '' : app.state?.workspaceVersion])
   try {
     let b = blameCache.get(key)
     if (!b) {

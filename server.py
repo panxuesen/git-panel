@@ -9,6 +9,7 @@ import mimetypes
 import os
 import re
 import shutil
+import shlex
 import platform
 import sqlite3
 from contextlib import closing
@@ -36,7 +37,8 @@ PROCESS_OPTIONS = {'creationflags': subprocess.CREATE_NO_WINDOW} if IS_WINDOWS e
 def is_within(path, parent):
     """Cross-platform containment check (including case-insensitive Windows paths)."""
     try:
-        return os.path.commonpath((str(Path(path).resolve()), str(Path(parent).resolve()))) == str(Path(parent).resolve())
+        child, base = (os.path.normcase(str(Path(p).resolve())) for p in (path, parent))
+        return os.path.commonpath((child, base)) == base
     except (OSError, ValueError):
         return False
 
@@ -48,7 +50,7 @@ GITHUB = re.compile(r'^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh:
 def git(repo, *args, limit=35, ok=(0,)):
     p = subprocess.run(
         ['git', '--literal-pathspecs', '-C', str(repo), *args],
-        capture_output=True, text=True, errors='replace', timeout=limit,
+        capture_output=True, encoding='utf-8', errors='replace', timeout=limit,
         # GIT_OPTIONAL_LOCKS=0 stops read-only commands such as `git status` from taking
         # index.lock, so they never collide with a concurrent stage or commit.
         env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
@@ -71,7 +73,7 @@ CODEX_HOME = Path.home() / '.codex'
 
 
 def codex_state():
-    return json.loads((CODEX_HOME / '.codex-global-state.json').read_text())
+    return json.loads((CODEX_HOME / '.codex-global-state.json').read_text(encoding='utf-8'))
 
 
 def codex_projects(state=None):
@@ -100,7 +102,9 @@ def codex_thread_project(thread, state, projects):
                for old, new in host.items()}
     assigned = legacy_id or aliases.get(project_id, project_id)
     if assigned:
-        return next((project for project in projects if project['id'] == assigned), None)
+        project = next((project for project in projects if project['id'] == assigned), None)
+        if project:
+            return project
     if not cwd or not Path(cwd).is_dir():
         return None
     folder = Path(cwd).resolve()
@@ -203,7 +207,7 @@ def active_claude_project():
     if session == 'permission':
         for name in ('Claude-3p', 'Claude'):
             try:
-                prefs = json.loads((base / name / 'claude_desktop_config.json').read_text())
+                prefs = json.loads((base / name / 'claude_desktop_config.json').read_text(encoding='utf-8'))
                 saved = prefs['preferences']['epitaxyPrefs']['desktop-frame.paneStore.v1']['state']['lastPrimaryCodeSession']
                 if saved.get('type') == 'local' and isinstance(saved.get('id'), str):
                     session = saved['id']
@@ -216,7 +220,7 @@ def active_claude_project():
     for name in ('Claude-3p', 'Claude'):
         for path in (base / name / 'claude-code-sessions').glob('*/*/' + session + '.json'):
             try:
-                data = json.loads(path.read_text())
+                data = json.loads(path.read_text(encoding='utf-8'))
                 folder = (data.get('gitAnchorsFolderRealpath') or data.get('originCwd')
                           or data.get('cwd'))
                 project = Path(folder).resolve(strict=True) if isinstance(folder, str) else None
@@ -251,7 +255,7 @@ def discover(roots):
     found = set()
     for root in roots:
         for folder, dirs, files in os.walk(root, followlinks=False):
-            if ('.git' in dirs or '.git' in files) and not is_linked_worktree(folder):
+            if ('.git' in dirs or '.git' in files) and (Path(folder).resolve() == Path(root).resolve() or not is_linked_worktree(folder)):
                 found.add(str(Path(folder).resolve()))
             dirs[:] = [d for d in dirs if d not in SKIP]
     REPOS.update(found)
@@ -262,7 +266,7 @@ def discover(roots):
 def repo_summary(repo, files=None):
     try:
         changes = len(files if files is not None else status_files(repo))
-    except ValueError:
+    except (ValueError, OSError, subprocess.TimeoutExpired):
         changes = 0
     try:
         current = git(repo, 'branch', '--show-current').strip()
@@ -271,11 +275,15 @@ def repo_summary(repo, files=None):
         upstream, remote = tracking if len(tracking) == 2 else ('', '')
         ahead, behind = (0, 0)
         if upstream:
-            ahead, behind = map(int, git(repo, 'rev-list', '--left-right', '--count',
-                                         f'HEAD...{upstream}').split())
+            try:
+                ahead, behind = map(int, git(repo, 'rev-list', '--left-right', '--count',
+                                             f'HEAD...{upstream}').split())
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                # A pruned upstream does not make the local branch disappear.
+                pass
         return {'path': repo, 'branch': current, 'upstream': upstream, 'remote': remote,
                 'ahead': ahead, 'behind': behind, 'changes': changes}
-    except ValueError:
+    except (ValueError, OSError, subprocess.TimeoutExpired):
         return {'path': repo, 'branch': '', 'upstream': '', 'remote': '', 'ahead': 0, 'behind': 0,
                 'changes': changes}
 
@@ -392,6 +400,24 @@ def workspace_version(repo, files=None):
     except ValueError:
         pass
     root = Path(repo)
+    digest.update(git(repo, 'for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)',
+                      'refs/heads', 'refs/remotes', 'refs/stash').encode())
+    # HEAD can switch between branches pointing at the same commit. The index can
+    # also change while status codes and worktree timestamps stay the same.
+    paths = git(repo, 'rev-parse', '--git-path', 'HEAD', '--git-path', 'index',
+                '--git-path', 'config').splitlines()
+    for name in paths:
+        path = root / name
+        try:
+            # write-tree rewrites the index even when its bytes are unchanged.
+            # Hash its contents instead of the mtime to avoid endless UI refreshes.
+            if path.name in ('HEAD', 'index'):
+                digest.update(path.read_bytes())
+            else:
+                stat = path.stat()
+                digest.update(f'{name}:{stat.st_mtime_ns}:{stat.st_size}'.encode())
+        except OSError:
+            digest.update(b'missing')
     for item in files:
         digest.update((item['code'] + '\0' + item['path'] + '\0' + item['old']).encode('utf-8', 'surrogatepass'))
         full = root / item['path']
@@ -404,28 +430,31 @@ def workspace_version(repo, files=None):
 
 
 def snapshot(repo, *, include_index=True):
-    files = status_files(repo)
-    return {
-        'workspaceVersion': workspace_version(repo, files),
-        **repo_summary(repo, files),
-        'status': git(repo, 'status', '--short', '--branch').splitlines()[0],
-        'files': files[:MAX_FILES],
-        'truncated': len(files) > MAX_FILES,
-        'branches': branch_list(repo),
-        'remoteBranches': remote_branches(repo),
-        'remotes': git(repo, 'remote').splitlines(),
-        'remoteUrls': remote_urls(repo),
-        'identity': commit_identity(repo),
-        'stashCount': stash_count(repo),
-        'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
-        'detachedFrom': detached_from(repo),
-        'merging': merge_state(repo),
-        'history': commit_graph(repo),
-        'staged': git(repo, 'diff', '--cached', '--stat'),
-        'tree': git(repo, 'write-tree').strip() if include_index and not any(
+    # Keep snapshots taken by watch/status consistent with panel-initiated writes.
+    with repo_lock(repo):
+        files = status_files(repo)
+        tree = git(repo, 'write-tree').strip() if include_index and not any(
             f['code'] in CONFLICTS for f in files
-        ) else '',
-    }
+        ) else ''
+        return {
+            'workspaceVersion': workspace_version(repo, files),
+            **repo_summary(repo, files),
+            'status': git(repo, 'status', '--short', '--branch').splitlines()[0],
+            'files': files[:MAX_FILES],
+            'truncated': len(files) > MAX_FILES,
+            'branches': branch_list(repo),
+            'remoteBranches': remote_branches(repo),
+            'remotes': git(repo, 'remote').splitlines(),
+            'remoteUrls': remote_urls(repo),
+            'identity': commit_identity(repo),
+            'stashCount': stash_count(repo),
+            'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
+            'detachedFrom': detached_from(repo),
+            'merging': merge_state(repo),
+            'history': commit_graph(repo),
+            'staged': git(repo, 'diff', '--cached', '--stat'),
+            'tree': tree,
+        }
 
 
 def finish_patch(text, partial=False):
@@ -472,6 +501,8 @@ def repo_child(repo, value, *, allow_root=False):
     base = Path(repo).resolve()
     full = (base / rel).resolve()
     if not is_within(full, base) or full == base and not allow_root:
+        raise ValueError('无效的路径')
+    if any(os.path.normcase(part) == os.path.normcase('.git') for part in full.relative_to(base).parts):
         raise ValueError('无效的路径')
     return full
 
@@ -525,13 +556,11 @@ def resolve_commit(repo, value):
         raise ValueError('找不到该提交，请刷新') from None
 
 
-ZERO_SHA = '0' * 40
-
-
 def git_bytes(repo, args, data=None, limit=35):
     """Like git() but with bytes in/out (for blobs and `blame --contents -`)."""
     p = subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True, timeout=limit,
-                       env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'})
+                       env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+                       **PROCESS_OPTIONS)
     if p.returncode != 0:
         raise ValueError(p.stderr.decode('utf-8', 'replace').strip()[:600] or 'Git 命令失败')
     return p.stdout
@@ -619,7 +648,7 @@ def blame_line(repo, data):
             break
         key, _, value = l.partition(' ')
         info[key] = value
-    if not sha or sha == ZERO_SHA:
+    if not sha or set(sha) == {'0'}:
         return {'uncommitted': True, 'staged': source == 'staged' or (source == 'worktree' and side == 'old')}
     message = git(repo, 'show', '-s', '--no-color', '--format=%B', sha).rstrip()
     return {
@@ -712,10 +741,15 @@ AI_SYSTEM = '根据 Git diff 生成简洁准确的中文 Git 提交说明。只�
 def ai_config():
     if not AI_CONFIG.exists():
         return AI_DEFAULT.copy()
-    return {**AI_DEFAULT, **json.loads(AI_CONFIG.read_text())}
+    values = json.loads(AI_CONFIG.read_text(encoding='utf-8'))
+    if not isinstance(values, dict):
+        raise ValueError('AI API 配置文件格式无效，请重新配置')
+    return validate_ai_config({**AI_DEFAULT, **values})
 
 
 def validate_ai_config(data):
+    if not isinstance(data, dict):
+        raise ValueError('API 配置格式无效')
     config = {}
     for key in AI_DEFAULT:
         value = data.get(key, '')
@@ -723,6 +757,8 @@ def validate_ai_config(data):
             raise ValueError('API 配置格式无效')
         config[key] = value.strip()
     url = urllib.parse.urlsplit(config['base_url'])
+    if url.port is not None and not 1 <= url.port <= 65535:
+        raise ValueError('API 端口无效')
     if url.scheme not in ('http', 'https') or not url.hostname or url.query or url.fragment or url.username or url.password:
         raise ValueError('请输入有效的 HTTP(S) Base URL')
     if config['protocol'] not in ('anthropic', 'openai') or not config['model']:
@@ -733,7 +769,7 @@ def validate_ai_config(data):
 
 def save_ai_config(config):
     AI_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w', dir=AI_CONFIG.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=AI_CONFIG.parent, delete=False) as f:
         temp = Path(f.name)
         try:
             json.dump(config, f, ensure_ascii=False)
@@ -767,8 +803,23 @@ def ai_complete(config, prompt):
         url += suffix
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=45) as response:
-            result = json.load(response)
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=45) as response:
+                    try:
+                        result = json.load(response)
+                    except http.client.IncompleteRead as exc:
+                        # Some gateways close the connection despite sending a complete JSON
+                        # response. Reuse it if complete; otherwise retry the generation once.
+                        try:
+                            result = json.loads(exc.partial)
+                        except (ValueError, UnicodeError):
+                            raise exc
+                break
+            except (http.client.IncompleteRead, http.client.RemoteDisconnected) as exc:
+                if attempt:
+                    raise ValueError('模型 API 响应中断，请重试') from exc
+                time.sleep(0.5)
         if config['protocol'] == 'anthropic':
             message = '\n'.join(b['text'] for b in result.get('content', []) if b.get('type') == 'text')
         else:
@@ -783,28 +834,42 @@ def ai_complete(config, prompt):
         if exc.code == 429:
             raise ValueError('模型 API 请求频率或 Token 额度暂时耗尽，请稍后重试') from exc
         raise ValueError(f'模型 API 请求失败（HTTP {exc.code}）') from exc
-    except http.client.IncompleteRead as exc:
-        raise ValueError('模型 API 响应中断，请重试') from exc
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ValueError('模型 API 返回格式不符合所选接口类型') from exc
 
 
-def draft(repo):
-    patch = git(repo, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--')
+def staged_context(repo):
+    # The tree is immutable even if another program changes the index during the AI call.
+    with repo_lock(repo):
+        return {
+            'tree': git(repo, 'write-tree').strip(),
+            'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
+            'branch': git(repo, 'branch', '--show-current').strip(),
+        }
+
+
+def draft(repo, context=None):
+    context = staged_context(repo) if context is None else context
+    base = context['head'] or git_bytes(repo, ['hash-object', '-t', 'tree', '-w', '--stdin'], b'').decode().strip()
+    revs = (base, context['tree'])
+    patch = git(repo, 'diff', '--no-ext-diff', '--no-textconv', *revs, '--')
     if not patch:
         raise ValueError('请先暂存要提交的文件')
     config = ai_config()
     limit = 12000 if urllib.parse.urlsplit(config['base_url']).hostname == 'api.groq.com' else 70000
     if len(patch) > limit:
-        summary = git(repo, 'diff', '--cached', '--stat', '--')
-        patch = summary[:2000] + '\n\n' + patch[:limit - min(len(summary), 2000)] + '\n[diff truncated]'
-    return ai_complete(config, patch)
+        summary = git(repo, 'diff', '--stat', *revs, '--')[:2000]
+        patch = summary + '\n\n' + patch[:limit - len(summary)] + '\n[diff truncated]'
+    message = ai_complete(config, patch)
+    if staged_context(repo) != context:
+        raise ValueError('生成期间暂存区、分支或当前提交已变化，请重新生成')
+    return message
 
 
-NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all',
+NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all', 'force_push',
            'repo_fetch', 'repo_sync', 'repo_push', 'bump_version'}
 LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_pop',
-                'rollback', 'checkout_commit', 'set_remote', 'set_identity',
+                'rollback', 'reset_hard', 'checkout_commit', 'set_remote', 'set_identity',
                 'conflict_resolve', 'conflict_take', 'conflict_reset', 'conflict_mark',
                 'merge_abort', 'merge_commit'}
 WRITES = NETWORK | LOCAL_WRITES | {'draft'}
@@ -813,7 +878,7 @@ REPO_LOCKS = {}
 
 def repo_lock(repo):
     with LOCK:
-        return REPO_LOCKS.setdefault(repo, threading.Lock())
+        return REPO_LOCKS.setdefault(os.path.normcase(str(Path(repo).resolve())), threading.RLock())
 
 
 def repo_listing(context, *, with_snapshot=False):
@@ -857,7 +922,8 @@ def action(data):
                 return next((p for p in codex_projects() if p['id'] == explicit),
                             {'project': None, 'source': 'Codex', 'reason': 'invalid-project'})
             return active_codex_project()
-        return {'project': None, 'reason': 'no-foreground-agent'}
+        fallback = Path(ROOTS[0]).resolve() if ROOTS and Path(ROOTS[0]).is_dir() else ROOT
+        return {'project': str(fallback), 'name': fallback.name, 'source': '本机', 'manual': True}
     if op == 'context':
         return follow()
     if op == 'repos':
@@ -893,7 +959,11 @@ def action(data):
                 return None
             time.sleep(0.15)
     if op == 'init_repo':
-        return init_repo(follow(), data)
+        context = follow()
+        if not context.get('project'):
+            raise ValueError('请先选择项目')
+        with repo_lock(context['project']):
+            return init_repo(context, data)
     repo = data.get('repo')
     if repo not in REPOS:
         raise ValueError('请先从仓库列表选择项目')
@@ -929,8 +999,10 @@ def check_remote_url(url):
     url = url.strip() if isinstance(url, str) else ''
     if not url:
         raise ValueError('请填写远端仓库地址')
-    if url.startswith('-') or len(url) > 2000 or any(c.isspace() or ord(c) < 32 for c in url):
-        raise ValueError('远端仓库地址格式不对（不能包含空格，不能以 - 开头）')
+    local_path = Path(url).is_absolute() or url.startswith(('./', '../', '.\\', '..\\'))
+    if (url.startswith('-') or len(url) > 2000 or any(ord(c) < 32 for c in url)
+            or (not local_path and any(c.isspace() for c in url))):
+        raise ValueError('远端仓库地址格式不对（网络地址不能包含空格，不能以 - 开头）')
     return url
 
 
@@ -1159,7 +1231,7 @@ def fast_forward(repo, name):
                         'ahead': ahead, 'behind': behind})
     if behind:
         if target['current']:
-            git(repo, 'merge', '--ff-only', upstream_ref, limit=90)
+            git(repo, 'merge', '--no-overwrite-ignore', '--ff-only', upstream_ref, limit=90)
         elif target['elsewhere']:
             raise ValueError('该分支已在另一个工作树中检出，请在那里更新：' + target['elsewhere'])
         else:
@@ -1221,8 +1293,8 @@ def merge_into_current(repo, data):
             check = subprocess.run(
                 ['git', '-C', str(repo), 'merge-tree', '--write-tree', '--name-only',
                  '--no-messages', 'HEAD', source_ref],
-                capture_output=True, text=True, errors='replace', timeout=60,
-                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'})
+                capture_output=True, encoding='utf-8', errors='replace', timeout=60,
+                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'}, **PROCESS_OPTIONS)
             if check.returncode == 1:
                 files = [line for line in check.stdout.splitlines()[1:] if line.strip()]
                 if not data.get('allowConflicts'):
@@ -1240,7 +1312,7 @@ def merge_into_current(repo, data):
                 raise ValueError((check.stderr or '无法检查合并冲突').strip()[:600])
         message = f"Merge {'remote-tracking ' if kind == 'remote' else ''}branch '{label}' into {current}"
         try:
-            git(repo, 'merge', '--no-edit', '-m', message, source_ref, limit=120)
+            git(repo, 'merge', '--no-overwrite-ignore', '--no-edit', '-m', message, source_ref, limit=120)
         except ValueError as exc:
             if git_path(repo, 'MERGE_HEAD').exists():
                 conflicts = [f for f in status_files(repo) if f['code'] in CONFLICTS]
@@ -1347,7 +1419,8 @@ def conflict_target(repo, path):
 
 
 def read_conflict(full):
-    data = full.read_bytes()
+    with full.open('rb') as handle:
+        data = handle.read(MAX_CONFLICT_FILE + 1)
     if len(data) > MAX_CONFLICT_FILE:
         raise ValueError('文件过大，请在编辑器里处理冲突')
     return data, hashlib.sha1(data).hexdigest()
@@ -1409,11 +1482,7 @@ def resolve_conflict(repo, data):
             out.extend(part['raw'])
         k += 1
     text = ''.join(out).encode('utf-8', errors='surrogateescape')
-    mode = full.stat().st_mode & 0o777
-    tmp = full.with_name('.' + full.name + '.git-panel.tmp')
-    tmp.write_bytes(text)
-    os.chmod(tmp, mode)
-    os.replace(tmp, full)
+    write_atomic_bytes(full, text)
 
 
 def conflict_result(repo, path):
@@ -1514,12 +1583,21 @@ def replace_top_level_version(text, new):
     raise ValueError('package.json 里没有顶层的 version 字段')
 
 
-def write_atomic(path, text):
+def write_atomic_bytes(path, data):
     mode = path.stat().st_mode & 0o777
-    tmp = path.with_name('.' + path.name + '.git-panel.tmp')
-    tmp.write_text(text, encoding='utf-8')
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.git-panel-', delete=False) as handle:
+        tmp = Path(handle.name)
+        try:
+            handle.write(data)
+            handle.close()
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def write_atomic(path, text):
+    write_atomic_bytes(path, text.encode('utf-8'))
 
 
 def repo_fetch(repo):
@@ -1547,48 +1625,65 @@ def repo_sync(repo):
     return result
 
 
-def repo_push(repo):
-    """推送: stage everything, let AI write the message, commit, then push the current branch.
-
-    Pushes to the branch's tracked remote (or origin). The AI call happens outside the lock;
-    the commit only goes ahead if the staged tree is still exactly what was sent to the AI.
-    """
-    branch = git(repo, 'branch', '--show-current').strip()
-    if not branch:
-        raise ValueError('当前没有检出分支，无法推送')
-    remotes = git(repo, 'remote').split()
-    if not remotes:
-        raise ValueError('这个仓库没有配置远端')
-    info = repo_summary(repo)
-    tracked = bool(info['upstream']) and info['remote'] in remotes
-    remote = info['remote'] if tracked else ('origin' if 'origin' in remotes else remotes[0])
+def repo_push(repo, data=None):
+    """Stage all changes, generate or use a supplied message, commit and push the selected branch."""
+    data = data or {}
+    all_remotes = bool(data.get('allRemotes'))
+    message = data.get('message', '')
+    if not isinstance(message, str):
+        raise ValueError('提交信息格式无效')
+    message = message.strip()
     with repo_lock(repo):
+        info = repo_summary(repo)
+        branch = info['branch']
+        if not branch or ('branch' in data and data['branch'] != branch):
+            raise ValueError('当前分支已变化，请刷新后重新推送')
+        if 'head' in data:
+            head = git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else ''
+            if head != data['head']:
+                raise ValueError('当前提交已变化，请刷新后重新推送')
+        remotes = git(repo, 'remote').split()
+        if not remotes:
+            raise ValueError('这个仓库没有配置远端')
+        tracked = bool(info['upstream']) and info['remote'] in remotes
+        remote = info['remote'] if tracked else ('origin' if 'origin' in remotes else remotes[0])
+        targets = remotes if all_remotes else [remote]
+        track = '' if tracked else ('origin' if 'origin' in targets else targets[0])
         files = status_files(repo)
-        if any(f['code'] in CONFLICTS for f in files):
-            raise ValueError('有未解决的冲突，请先处理再推送')
+        if any(f['code'] in CONFLICTS for f in files) or merge_state(repo):
+            raise ValueError('有未完成的合并，请先处理再推送')
         if files:
             git(repo, 'add', '-A')
         staged = [p for p in git(repo, 'diff', '--cached', '--name-only', '-z').split('\0') if p]
-        tree = git(repo, 'write-tree').strip() if staged else ''
+        context = staged_context(repo) if staged else None
+        target_ref = ''
+        if tracked and not all_remotes:
+            target_ref = git(repo, 'config', '--get', f'branch.{branch}.merge', ok=(0, 1)).strip()
     committed = None
     if staged:
-        try:
-            message = draft(repo)
-        except (ValueError, OSError) as exc:
-            raise ValueError(f'改动已暂存，但生成提交信息失败：{exc}') from None
+        if not message:
+            try:
+                message = draft(repo, context)
+            except (ValueError, OSError) as exc:
+                raise ValueError(f'改动已暂存，但生成提交信息失败：{exc}') from None
         with repo_lock(repo):
-            if (git(repo, 'write-tree').strip() != tree
-                    or git(repo, 'branch', '--show-current').strip() != branch):
+            if staged_context(repo) != context:
                 raise ValueError('生成提交信息期间暂存区或分支发生了变化，已停止，改动仍在暂存区')
             git(repo, 'commit', '-m', message, limit=180)
         committed = {'message': message.split('\n')[0], 'files': len(staged)}
-    elif tracked and not int(git(repo, 'rev-list', '--count', f"{info['upstream']}..HEAD").strip()):
-        result = snapshot(repo)
-        result['committed'], result['pushed'] = None, []
-        return result
-    pushed = push_one(repo, remote, branch, set_upstream=not tracked)
+    elif tracked and not all_remotes:
+        # If the upstream was deleted, push recreates it. A valid, up-to-date
+        # upstream needs no network push.
+        count = git(repo, 'rev-list', '--count', f"{info['upstream']}..refs/heads/{branch}", ok=(0, 128)).strip()
+        if count == '0':
+            result = snapshot(repo)
+            result['committed'], result['pushed'] = None, []
+            return result
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pushed = list(pool.map(lambda r: push_one(repo, r, branch, set_upstream=r == track,
+                                                  target_ref=target_ref), targets))
     result = snapshot(repo)
-    result['committed'], result['pushed'] = committed, [pushed]
+    result['committed'], result['pushed'] = committed, pushed
     return result
 
 
@@ -1632,10 +1727,10 @@ def bump_version(repo):
     return result
 
 
-def push_one(repo, remote, branch, set_upstream=False):
+def push_one(repo, remote, branch, set_upstream=False, target_ref=''):
     try:
         git(repo, 'push', *(['--set-upstream'] if set_upstream else []), '--', remote,
-            f'HEAD:refs/heads/{branch}', limit=120)
+            f'refs/heads/{branch}:{target_ref or f"refs/heads/{branch}"}', limit=120)
         return {'remote': remote, 'ok': True, 'message': ''}
     except subprocess.TimeoutExpired:
         return {'remote': remote, 'ok': False, 'message': '推送超时'}
@@ -1659,7 +1754,7 @@ def network_action(op, repo, data):
     if op == 'repo_sync':
         return repo_sync(repo)
     if op == 'repo_push':
-        return repo_push(repo)
+        return repo_push(repo, data)
     if op == 'bump_version':
         return bump_version(repo)
     if op == 'pull':
@@ -1684,6 +1779,14 @@ def network_action(op, repo, data):
         if synced is None:
             result['diverged'] = diverged
         return result
+    if op == 'force_push':
+        remote = check_remote(repo, data.get('remote'))
+        branch = git(repo, 'branch', '--show-current').strip()
+        head = git(repo, 'rev-parse', 'HEAD').strip()
+        if not branch or branch != data.get('branch') or head != data.get('head'):
+            raise ValueError('当前分支或提交已变化，请刷新后重新确认强推')
+        git(repo, 'push', '--force', '--', remote, f'{head}:refs/heads/{branch}', limit=120)
+        return snapshot(repo)
     if op in ('push', 'push_all'):
         branch = git(repo, 'branch', '--show-current').strip()
         if not branch or branch != data.get('branch'):
@@ -1765,7 +1868,7 @@ def local_action(op, repo, data):
                 if has_head(repo):
                     git(repo, 'restore', '--staged', '--', *targets)
                 else:
-                    git(repo, 'rm', '--cached', '-r', '-q', '--', *targets)
+                    git(repo, 'rm', '--cached', '-f', '-r', '-q', '--', *targets)
             return snapshot(repo)
         if op == 'discard':
             # 放弃更改: tracked files go back to their staged (or committed) version; untracked
@@ -1794,7 +1897,7 @@ def local_action(op, repo, data):
                 raise ValueError('该分支已在另一个工作树中检出：' + target['elsewhere'])
             if any(f['code'] in CONFLICTS for f in status_files(repo)):
                 raise ValueError('有未解决的冲突，请先处理再切换分支')
-            git(repo, 'switch', '--no-guess', '--', target['name'], limit=60)
+            git(repo, 'switch', '--no-overwrite-ignore', '--no-guess', '--', target['name'], limit=60)
             return snapshot(repo)
         if op == 'checkout_remote':
             name = data.get('ref')
@@ -1805,20 +1908,21 @@ def local_action(op, repo, data):
                 raise ValueError('无效的远端分支')
             if any(b['name'] == local for b in branch_list(repo)):
                 raise ValueError(f'本地已有分支 {local}，请直接切换')
-            git(repo, 'switch', '--track', '-c', local, f'refs/remotes/{name}', limit=60)
+            git(repo, 'switch', '--no-overwrite-ignore', '--track', '-c', local, f'refs/remotes/{name}', limit=60)
             return snapshot(repo)
         if op == 'draft':
-            state = snapshot(repo)
-            return {'message': draft(repo), 'tree': state['tree']}
+            context = staged_context(repo)
+            return {'message': draft(repo, context), **context}
         if op == 'commit':
             state = snapshot(repo)
             if (not state['staged'] or not state['tree'] or state['tree'] != data.get('tree')
-                    or state['branch'] != data.get('branch')):
-                raise ValueError('暂存区已变化或为空，请刷新并重新确认')
-            message = data.get('message', '').strip()
-            if not message:
+                    or state['branch'] != data.get('branch')
+                    or ('head' in data and state['head'] != data['head'])):
+                raise ValueError('暂存区、当前提交或分支已变化，请刷新后重新提交')
+            message = data.get('message', '')
+            if not isinstance(message, str) or not message.strip():
                 raise ValueError('请输入提交信息或先生成')
-            git(repo, 'commit', '-m', message, limit=180)
+            git(repo, 'commit', '-m', message.strip(), limit=180)
             return snapshot(repo)
         if op == 'stash':
             # 储藏: save every change, untracked files included, and clean the work tree.
@@ -1830,13 +1934,24 @@ def local_action(op, repo, data):
                 raise ValueError('仓库还没有任何提交，无法储藏')
             # Not via git(): --literal-pathspecs breaks the internal clean of untracked files.
             p = subprocess.run(['git', '-C', str(repo), 'stash', 'push', '--include-untracked'],
-                               capture_output=True, text=True, errors='replace', timeout=120,
-                               env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+                               capture_output=True, encoding='utf-8', errors='replace', timeout=120,
+                               env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, **PROCESS_OPTIONS)
             if p.returncode != 0:
                 raise ValueError((p.stderr or p.stdout).strip()[:2500] or '储藏失败')
             result = snapshot(repo)
             result['stashCount'] = stash_count(repo)
             return result
+        if op == 'reset_hard':
+            commit = resolve_commit(repo, data.get('commit'))
+            branch = git(repo, 'branch', '--show-current').strip()
+            if not branch:
+                raise ValueError('请先回到分支再重置')
+            if (branch != data.get('branch')
+                    or git(repo, 'rev-parse', 'HEAD').strip() != data.get('head')
+                    or workspace_version(repo, status_files(repo)) != data.get('workspaceVersion')):
+                raise ValueError('分支或工作区已变化，请刷新后重新确认重置')
+            git(repo, 'reset', '--hard', commit, limit=60)
+            return snapshot(repo)
         if op == 'rollback':
             if not git(repo, 'branch', '--show-current').strip():
                 raise ValueError('正在查看旧版本（没有检出分支），请先回到分支再回滚')
@@ -1851,7 +1966,7 @@ def local_action(op, repo, data):
             commit = resolve_commit(repo, data.get('commit'))
             if status_files(repo):
                 raise ValueError('工作区有未提交的改动，请先提交或储藏，再切换版本')
-            git(repo, 'switch', '--detach', commit, limit=60)
+            git(repo, 'switch', '--no-overwrite-ignore', '--detach', commit, limit=60)
             return snapshot(repo)
         if op == 'stash_pop':
             # 弹出: apply the newest stash and drop it. On conflicts Git keeps the stash.
@@ -1860,8 +1975,8 @@ def local_action(op, repo, data):
             if any(f['code'] in CONFLICTS for f in status_files(repo)):
                 raise ValueError('有未解决的冲突，请先处理再弹出')
             p = subprocess.run(['git', '-C', str(repo), 'stash', 'pop'],
-                               capture_output=True, text=True, errors='replace', timeout=120,
-                               env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+                               capture_output=True, encoding='utf-8', errors='replace', timeout=120,
+                               env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, **PROCESS_OPTIONS)
             result = snapshot(repo)
             result['stashCount'] = stash_count(repo)
             if p.returncode != 0:
@@ -1895,7 +2010,20 @@ def rollback(repo, value):
     added = [p for p in git(repo, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A',
                             'HEAD', commit, '--').split('\0') if p]
     root = Path(repo)
-    present = [p for p in added if (root / p).exists() or (root / p).is_symlink()]
+    present = []
+    for name in added:
+        target = root / name
+        # An ignored file or symlink can also occupy a target's parent path.
+        # Git restore silently replaces such a parent with a directory.
+        occupied = target.exists() or target.is_symlink()
+        for parent in target.parents:
+            if parent == root:
+                break
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                occupied = True
+                break
+        if occupied:
+            present.append(name)
     if present:
         listed = '、'.join(present[:8]) + ('等' if len(present) > 8 else '')
         raise ValueError(f'回滚会覆盖本地已有的被忽略文件（{listed}），已取消。请先移走这些文件')
@@ -1914,7 +2042,7 @@ def recycle_file(path):
                   f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{escaped}', "
                   "'OnlyErrorDialogs', 'SendToRecycleBin')")
         result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                                capture_output=True, text=True, timeout=30, **PROCESS_OPTIONS)
+                                capture_output=True, text=True, errors='replace', timeout=30, **PROCESS_OPTIONS)
         if result.returncode:
             raise ValueError((result.stderr or result.stdout).strip() or '无法移到回收站')
         return
@@ -2014,6 +2142,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 200000:
                 raise ValueError('无效的请求大小')
             data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or not isinstance(data.get('op'), str):
+                raise ValueError('无效的请求格式')
             if data.get('op') == 'version':
                 self.quiet = True
                 self.reply(200, json.dumps({'data': page_version()}, ensure_ascii=False).encode())
@@ -2059,7 +2189,8 @@ def install_launch_hook():
         return 'Claude Code 未安装，跳过 launch 钩子'
     if not HOOK_SCRIPT.is_file():
         return 'ensure-launch-entry.py 不存在，跳过 launch 钩子'
-    command = f'{json.dumps(sys.executable)} {json.dumps(str(HOOK_SCRIPT))}'
+    argv = [sys.executable, str(HOOK_SCRIPT)]
+    command = subprocess.list2cmdline(argv) if IS_WINDOWS else shlex.join(argv)
     if path.is_symlink():
         return f'{path} 是符号链接，不自动修改；请手动添加 SessionStart 钩子：{command}'
     raw = ''
@@ -2081,7 +2212,7 @@ def install_launch_hook():
         return f'{path} 里 SessionStart 格式无法识别，不自动修改'
     found = [h for g in groups if isinstance(g, dict) and isinstance(g.get('hooks'), list)
              for h in g['hooks'] if is_launch_hook(h)]
-    if any(str(HOOK_SCRIPT) in str(h.get('command', '')) for h in found):
+    if any(h.get('command') == command for h in found):
         return 'launch 钩子已存在'
     if found:
         # The project was moved or copied: point the existing entry at this copy.
@@ -2168,8 +2299,10 @@ if __name__ == '__main__':
                         help='关闭热更新（不监视页面构建产物 / server.py 的改动）')
     args = parser.parse_args()
     PORT = args.port
-    ROOTS = args.root or ([Path.home() / 'Desktop' / p for p in ('my-projects', 'projects')] + ([Path.home() / 'Documents' / 'projects'] if IS_WINDOWS else []))
-    if not args.no_claude_hook:
+    ROOTS = args.root or list(dict.fromkeys(
+        [ROOT] + [Path.home() / 'Desktop' / p for p in ('my-projects', 'projects')]
+        + ([Path.home() / 'Documents' / 'projects'] if IS_WINDOWS else [])))
+    if not args.no_claude_hook and PORT == 4368:
         try:
             print('git-panel:', install_launch_hook(), file=sys.stderr, flush=True)
         except Exception as exc:  # never keep the panel from starting

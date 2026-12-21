@@ -22,7 +22,8 @@ const showInit = computed(() => !app.repos.length && !app.scope?.all && !!app.sc
 const scopeText = computed(() => {
   const s = app.scope
   if (!s) return ''
-  if (s.all) return '桌面项目目录'
+  if (s.all) return '全部仓库'
+  if (s.source === '本机' && s.project) return '本机项目 · ' + s.name
   if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
   if (s.reason === 'no-foreground-agent') return '请激活 Claude 或 Codex 窗口'
   if (s.reason === 'permission') return '未获辅助功能权限，无法读取当前项目'
@@ -68,9 +69,10 @@ async function loadDir(repo: string, path: string) {
   finally { tree.loading.delete(path) }
 }
 async function viewFile(repo: string, path: string) {
+  if (app.busy) return
   try {
     if (app.repo !== repo) await selectRepo(repo)
-    await openRepoFile(repo, path)
+    if (app.repo === repo && app.state?.path === repo) await openRepoFile(repo, path)
   } catch (e) { app.notice = { text: (e as Error).message, ok: false } }
 }
 async function refreshOpenTrees(event: Event) {
@@ -218,12 +220,16 @@ function openMore(r: Repo, e: MouseEvent) {
           <span>{{ r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : '' }}</span>
         </button>
         <div class="repo-acts" :data-path="r.path">
+          <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini repo-act"
+                  :class="{ loading: app.repoTasks.get(r.path) === a.key }"
+                  :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
+                  :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>
           <button v-for="mode in (['switch', 'pull'] as const)" :key="mode" class="mini repo-act repo-pick"
                   :class="{ loading: app.repoTasks.get(r.path) === mode }" :data-key="mode" :data-label="PICKERS[mode].label"
                   :title="PICKERS[mode].title" :aria-label="PICKERS[mode].label + ' ' + baseName(r.path)" aria-haspopup="listbox"
                   :aria-expanded="pickerOpen(r.path, mode)" :disabled="app.repoTasks.has(r.path)"
                   @click.stop="openRepoPicker(r, mode, $event.currentTarget as HTMLElement)">{{ PICKERS[mode].label }}<span class="dd-caret"></span></button>
-          <button v-for="a in REPO_ACTIONS" :key="a.key" class="mini repo-act"
+          <button v-for="a in REPO_ACTIONS.filter(x => !x.batch)" :key="a.key" class="mini repo-act"
                   :class="{ loading: app.repoTasks.get(r.path) === a.key }"
                   :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
                   :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>

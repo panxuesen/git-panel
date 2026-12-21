@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { detail, isHeadCommit, openCommitFile, rollback, toggleCommit, viewCommit } from '../actions'
+import { detail, isHeadCommit, openCommitFile, resetHard, rollback, toggleCommit, viewCommit } from '../actions'
 import { onColDragEnd } from '../ui/colDrag'
 import { graphDate } from '../lib/format'
 import { LANE_W, laneX, layoutGraph, moreRefsTitle, refItems, rowDot, rowLines, ROW_H, type GraphRow } from '../lib/graph'
@@ -31,11 +31,11 @@ const CLOUD = 'M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0
 const TAG = 'M2 3.5v4l6 6 5.5-5.5-6-6H3.5ZM5 5.2a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z'
 
 function viewTitle(c: Commit) {
-  return isHeadCommit(c) ? '当前检出的就是这个提交' : '检出 ' + c.short + ' 查看当时的代码，不产生任何更改；看完点分支栏的「回到分支」'
+  return isHeadCommit(c) ? '当前检出的就是这个提交' : '切到此版本（git switch --no-overwrite-ignore --detach ' + c.short + '）：查看当时的代码，不产生任何更改；看完点分支栏的「回到分支」'
 }
 function rollbackTitle(c: Commit) {
   return isHeadCommit(c) ? '当前就在这个提交，无需回滚' : detached.value ? '正在查看旧版本，请先回到分支再回滚'
-    : '把工作区代码回到 ' + c.short + ' 的状态，多出来的改动会成为待提交的变更'
+    : '回滚（git restore --source ' + c.short + ' --worktree -- .）：把工作区代码恢复到此版本，多出来的改动会成为待提交的变更'
 }
 function onEnter(e: MouseEvent, hash: string) { scheduleTip(e.currentTarget as HTMLElement, () => detail(hash)) }
 
@@ -77,6 +77,12 @@ defineExpose({ alignCommitFiles })
           </span>
           <span v-if="detached && isHeadCommit(g.commit)" class="ref ref-current ref-viewing">查看中</span>
           <span class="g-title">{{ g.commit.title }}</span>
+          <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
+                  :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
+          <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
+                  :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)">回滚</button>
+          <button class="mini g-roll g-reset" title="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
+                  :disabled="app.busy || detached" @click.stop="resetHard(g.commit)" @keydown.enter.stop>重置到此版本</button>
           <span v-if="refsOf(g).length" class="refs" :style="{ '--lane': g.color }">
             <span v-for="it in refsOf(g).slice(0, 2)" :key="it.name" class="ref" :class="{ 'ref-current': it.current, 'ref-tag': it.tag }" :title="it.title">
               <svg v-if="it.tag || it.remoteOnly" class="ref-ico" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
@@ -91,10 +97,6 @@ defineExpose({ alignCommitFiles })
           <span class="g-branch" :style="{ '--lane': g.color }" :title="g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支'">{{ g.branch || '—' }}</span>
           <span class="g-author">{{ g.commit.author }}</span>
           <span class="g-date" :title="g.commit.date">{{ graphDate(g.commit.date) }}</span>
-          <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
-                  :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
-          <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
-                  :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)">回滚</button>
         </div>
         <div v-if="app.openCommits.has(g.commit.hash)" class="c-files">
           <!-- Keep every lane drawn straight down beside the expanded file list. -->

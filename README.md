@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 - 检查 Git 提交人名称和邮箱，缺失时在页面中配置。
 - 检查已有 AI 配置，首次运行可直接启动；需要 AI 功能时在页面填写 Groq API Key。
 - 提示需要手动完成的辅助功能权限和远端认证。
-- 启动时检查 4368 端口，结束旧监听进程并确认释放后重新启动；如果是当前项目的 macOS LaunchAgent，则直接重启托管服务，避免自动拉起导致端口冲突。启动后自动验证本地 API。
+- 并发启动时等待另一初始化完成；启动时检查 4368 端口，结束旧监听进程并确认释放后重新启动；如果是当前项目的 macOS LaunchAgent，则直接重启托管服务，避免自动拉起导致端口冲突。启动后自动验证本地 API。
 
 脚本可重复执行。已可用的不同版本无需重新安装，现有 Git 和 AI 设置会保留。如果系统工具安装弹出窗口，完成后重新运行脚本即可。
 
@@ -61,7 +61,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 
 | 依赖 | 要求与用途 |
 | --- | --- |
-| Git | 执行版本管理操作 |
+| Git | 2.38+（合并冲突预检需要较新的 Git） |
 | Python | 3.9+，运行后端；仅使用标准库，无需 pip 安装第三方包 |
 | Node.js / npm | Node.js 20.19.0 至 20.x 最新版，或 22.12+，构建前端 |
 | macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex 当前会话时使用 |
@@ -105,7 +105,7 @@ py -3 server.py --port 4368
 
 ### 首次配置
 
-- **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序，可选择“查看全部仓库”并通过 `--root` 指定扫描目录。
+- **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序；自动模式没有可跟随的桌面项目时会显示本机克隆目录，也可选择“查看全部仓库”并通过 `--root` 指定扫描目录。
 - **Git 提交身份**：使用已有设置，也可在页面设置仓库提交人。若需要全局配置，执行 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"`。
 - **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
 - **AI API**：推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
@@ -116,7 +116,7 @@ py -3 server.py --port 4368
 | 参数 | 说明 |
 | --- | --- |
 | `--port` | 监听端口，默认 `4368` |
-| `--root` | 扫描仓库的目录，可重复；默认 `~/Desktop/my-projects` 和 `~/Desktop/projects` |
+| `--root` | 扫描仓库的目录，可重复；默认当前 Git Panel 克隆目录、`~/Desktop/my-projects` 和 `~/Desktop/projects`；Windows 还包括 `~/Documents/projects` |
 | `--no-claude-hook` | 不在 Claude Code 设置里注册 SessionStart 钩子 |
 | `--no-reload` | 关闭热更新 |
 
@@ -125,6 +125,10 @@ py -3 server.py --port 4368
 ## 在 Claude 桌面端里打开
 
 服务启动时会把 `ensure-launch-entry.py` 注册为 Claude Code 的 SessionStart 钩子。每次会话开始，它会往项目的 `.claude/launch.json` 里加一条"Git 工作台"入口（指向 `http://127.0.0.1:4368`），这样在 Claude 桌面端的预览面板里就能直接打开面板。已有的入口不会被修改。
+
+## 回归检查
+
+在项目根目录运行 `python3 -m unittest discover -s tests -v`（Windows 可用 `py -3`），并在 `web` 目录运行 `npm run build`。测试在临时仓库中覆盖首提交、暂存、分支推送、回滚、冲突以及初始化逻辑。
 
 ## 前端开发
 

@@ -6,7 +6,7 @@
      typed. What is on screen (repository, scope, expanded commits,
      the open diff, scroll positions, the typed commit message) is saved to sessionStorage
      first and put back after the reload. */
-import { clearDiff, detail, load, loadConflict, openRepoFile, refreshRepos, render } from './actions'
+import { clearDiff, detail, load, loadConflict, openRepoFile, refreshRepos, render, showConflict } from './actions'
 import { sessionPrefs } from './lib/storage'
 import { app, call, notice, run } from './store'
 import { askState } from './ui/ask'
@@ -36,11 +36,18 @@ async function checkProject() {
 
 /* ---------- live repository status ---------- */
 let statusWatching = false
+let statusTimer = 0
+function scheduleStatus(delay = 350) {
+  window.clearTimeout(statusTimer)
+  statusTimer = window.setTimeout(watchStatus, delay)
+}
 async function watchStatus() {
+  window.clearTimeout(statusTimer)
+  if (statusWatching) return
   const repo = app.repo
   const version = app.state?.workspaceVersion
-  if (statusWatching || !repo || !version || app.busy || document.hidden) {
-    setTimeout(watchStatus, 350)
+  if (!repo || !version || app.busy || document.hidden) {
+    scheduleStatus()
     return
   }
   statusWatching = true
@@ -50,26 +57,34 @@ async function watchStatus() {
     const active = app.activeKey
     const openFile = active.startsWith('file:' + repo + ':') ? active.slice(('file:' + repo + ':').length) : ''
     const working = app.diff?.blame && app.diff.blame.repo === repo && app.diff.blame.source !== 'commit' ? app.diff.blame : null
+    const conflict = app.diff?.conflict
     render(result)
+    const current = () => !app.busy && app.repo === repo && app.activeKey === active
+      && app.state?.workspaceVersion === result.workspaceVersion
     if (openFile) await openRepoFile(repo, openFile)
     else if (working && result.files.some((file: any) => file.path === working.path)) {
       const file = result.files.find((entry: any) => entry.path === working.path)
       const staged = working.source === 'staged'
-      const patch = await call('diff', { path: working.path, staged })
-      app.activeKey = (staged ? 'staged:' : 'unstaged:') + working.path
-      app.diff = {
-        title: working.path,
-        sub: staged ? '已暂存的更改' : file.code === '??' ? '新文件（未跟踪）' : '工作区更改',
-        ...patch,
-        blame: { ...working },
+      const patch = await call('diff', { repo, path: working.path, staged })
+      if (current()) {
+        app.diff = {
+          title: working.path,
+          sub: staged ? '已暂存的更改' : file.code === '??' ? '新文件（未跟踪）' : '工作区更改',
+          ...patch, blame: { ...working },
+        }
       }
-    } else if (active && !active.startsWith('commit:')) clearDiff()
+    } else if (conflict && result.files.some((file: any) => file.path === conflict.path)) {
+      try {
+        const view = await call('conflict_view', { repo, path: conflict.path })
+        if (current()) showConflict(view)
+      } catch (_) { if (current()) clearDiff() }
+    } else if (active && !active.startsWith('commit:') && current()) clearDiff()
     window.dispatchEvent(new CustomEvent('git-panel:workspace-change', { detail: { repo } }))
   } catch (_) {
     // The server may be restarting or the repository may disappear temporarily.
   } finally {
     statusWatching = false
-    setTimeout(watchStatus, 100)
+    scheduleStatus(100)
   }
 }
 
@@ -80,7 +95,7 @@ let hotTimer = 0
 const SCROLLERS = ['repo-list', 'files', 'history', 'diff-view']
 
 function hotIdle() {
-  if (app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config) return false
+  if (app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || document.querySelector('dialog[open]')) return false
   const a = document.activeElement as HTMLInputElement | null
   // Typing in the filter or the message box: wait until focus leaves it.
   if (a && a.matches('textarea, input:not([type=hidden])') && a.value) return false
@@ -93,9 +108,11 @@ function hotSave() {
   const d = app.diff
   sessionPrefs.setItem(HOT_KEY, JSON.stringify({
     at: Date.now(), repo: app.repo, allRepos: app.allRepos, message: app.message, filter: app.filter,
+    generatedMessage: app.generatedMessage,
     open: [...app.openCommits.keys()], activeKey: app.activeKey, scrolls, pageY: scrollY,
     diff: d && !d.conflict && d.blame ? { kind: app.activeKey.split(':')[0], path: d.blame.path, blame: d.blame } : null,
     conflict: d?.conflict?.path || '',
+    file: app.activeKey.startsWith('file:' + app.repo + ':') ? app.activeKey.slice(('file:' + app.repo + ':').length) : '',
   }))
 }
 
@@ -109,11 +126,15 @@ async function hotRestore() {
   app.allRepos = !!s.allRepos
   await refreshRepos()
   if (s.repo && app.repos.some(r => r.path === s.repo) && app.repo !== s.repo) { app.repo = s.repo; await load() }
+  if (app.repo !== s.repo) return true
   app.message = s.message || ''
+  app.generatedMessage = s.generatedMessage || null
+  if (app.state) render(app.state)
   app.filter = s.filter || ''
   for (const h of s.open || []) { try { app.openCommits.set(h, await detail(h)) } catch (_) { /* gone */ } }
   try {
-    if (s.conflict) await loadConflict(s.conflict)
+    if (s.file) await openRepoFile(app.repo, s.file)
+    else if (s.conflict) await loadConflict(s.conflict)
     else if (s.diff?.blame?.source === 'commit') {
       const info = await detail(s.diff.blame.commit)
       const result = await call('commit_diff', { commit: info.hash, path: s.diff.path })

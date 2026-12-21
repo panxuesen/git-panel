@@ -174,6 +174,7 @@ section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 
 .g-roll{flex:none;padding:0 6px;height:17px;line-height:15px;visibility:hidden}
 .graph-row:hover .g-roll,.graph-row:focus-within .g-roll,.graph-row:focus .g-roll{visibility:visible}
 .g-roll:disabled{opacity:.4}
+.g-reset{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
 .ref-viewing{--c:var(--amber);flex:none}
 #back-branch{flex:none;border-color:var(--amber);color:var(--amber)}
 .refs{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px;overflow:hidden}

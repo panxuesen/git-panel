@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  autoPush, branchItems, commit, editIdentity, editRemote, execRepoAction, fetchAllRemotes, fetchRemote,
+  autoPush, branchItems, commit, editIdentity, editRemote, execRepoAction, fetchAllRemotes, fetchRemote, forcePush,
   generateMessage, pull, pushOne, pushToRemote, REPO_ACTIONS, stash, stashPop, switchBranch,
 } from '../actions'
 import { baseName, isConflict } from '../lib/format'
@@ -176,6 +176,10 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
       <button id="push" :class="{ loading: running('push') }"
               :disabled="busy || running('push') || !s?.branch || !s?.remotes.length" :title="pushTitle"
               @click="onPush">全自动推送</button>
+      <button id="force-push" class="g-reset" :class="{ loading: running('force-push') }"
+              :disabled="busy || running('force-push') || !s?.branch || !s?.head || !s?.remotes.includes(app.remote)"
+              :title="'强推（git push --force）：覆盖所选远端 ' + app.remote + ' 的同名分支提交历史'"
+              @click="forcePush">强推</button>
       <button id="pull-from" class="repo-pick" aria-haspopup="listbox" :aria-expanded="!!s && pickerOpen(s.path, 'pull', 'main')"
               :class="{ loading: !!s && app.repoTasks.get(s.path) === 'pull' }"
               :disabled="busy || !s?.branch || (!!s && app.repoTasks.get(s.path) === 'pull')"

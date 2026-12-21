@@ -1,6 +1,6 @@
 import type { FileEntry } from './types'
 
-export const baseName = (path: string) => path.split('/').at(-1) || ''
+export const baseName = (path: string) => path.split(/[\\/]/).at(-1) || ''
 
 export function relative(iso: string | number) {
   const sec = (Date.now() - +new Date(iso)) / 1000

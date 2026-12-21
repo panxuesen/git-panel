@@ -10,6 +10,13 @@ import type { CommitDetail, ConflictView, FileContent, Pushed, Repo, Snapshot, T
 
 /* ---------- selected repository ---------- */
 export function render(s: Snapshot) {
+  if (app.repo !== s.path) return
+  const generated = app.generatedMessage
+  if (generated && (generated.repo !== s.path || generated.tree !== s.tree
+      || generated.head !== s.head || generated.branch !== s.branch)) {
+    if (app.message === generated.message) app.message = ''
+    app.generatedMessage = null
+  }
   if (app.state && app.state.path !== s.path) { app.openCommits.clear(); clearDiff() }
   app.state = s
   const i = app.repos.findIndex(r => r.path === s.path)
@@ -22,7 +29,15 @@ export function render(s: Snapshot) {
 }
 
 export async function load() {
-  if (app.repo) render(await call('status'))
+  const repo = app.repo
+  if (!repo) return
+  if (app.state?.path !== repo) {
+    app.state = null
+    app.openCommits.clear()
+    clearDiff()
+  }
+  const snapshot = await call<Snapshot>('status', { repo })
+  if (app.repo === repo) render(snapshot)
 }
 
 // Store a fresh snapshot of any listed repository; the selected one is re-rendered in full.
@@ -33,7 +48,7 @@ export function updateRepo(snap: Snapshot) {
 }
 
 export function selectRepo(path: string) {
-  return run(async () => { app.repo = path; app.message = ''; await load() })()
+  return run(async () => { app.repo = path; app.message = ''; app.generatedMessage = null; await load() })()
 }
 
 const scopeKey = (c: any) => (c.all ? 'all' : (c.source || '') + ':' + (c.project || c.reason))
@@ -44,8 +59,10 @@ export async function refreshRepos(result?: any) {
   app.scope = result.context
   app.repos = result.repos
   const scopeChanged = previous !== scopeKey(app.scope)
-  if (scopeChanged) { app.filter = ''; app.message = '' }
+  if (scopeChanged) { app.filter = ''; app.message = ''; app.generatedMessage = null }
   if (!app.repos.some(r => r.path === app.repo) || scopeChanged) {
+    app.message = ''
+    app.generatedMessage = null
     app.repo = app.repos.find(r => r.path === app.scope!.project)?.path || app.repos[0]?.path || ''
   }
   if (!app.repo) { app.state = null; app.openCommits.clear(); clearDiff(); return }
@@ -64,7 +81,7 @@ export async function openRepoFile(repo: string, path: string) {
   const key = 'file:' + repo + ':' + path
   app.activeKey = key
   const result = await call<FileContent>('read_file', { repo, path })
-  if (app.activeKey !== key) return
+  if (app.activeKey !== key || app.repo !== repo) return
   app.diff = {
     title: path, sub: baseName(repo) + ' · 文件内容', fileView: true,
     content: result.content, binary: result.binary, tooLarge: result.tooLarge, size: result.size,
@@ -120,8 +137,12 @@ export const generateMessage = run(async () => {
   app.generatingMessage = true
   try {
     const draft = await call('draft')
-    if (draft.tree !== app.state.tree) { await load(); throw new Error('暂存区已变，请重新生成') }
+    if (draft.tree !== app.state.tree || draft.head !== app.state.head || draft.branch !== app.state.branch) {
+      await load()
+      throw new Error('暂存区或当前分支已变，请重新生成')
+    }
     app.message = draft.message
+    app.generatedMessage = { message: draft.message, repo: app.repo, tree: draft.tree, head: draft.head, branch: draft.branch }
   } finally {
     app.generatingMessage = false
   }
@@ -132,8 +153,9 @@ export const commit = run(async () => {
   if (!s) throw new Error('请先选择仓库')
   if (!s.staged) throw new Error('暂存区为空，无法提交')
   if (!app.message.trim()) throw new Error('请输入提交信息或先生成')
-  render(await call('commit', { tree: s.tree, branch: s.branch, message: app.message }))
+  render(await call('commit', { tree: s.tree, head: s.head, branch: s.branch, message: app.message }))
   app.message = ''
+  app.generatedMessage = null
   notice('提交成功', true)
 })
 
@@ -251,6 +273,23 @@ export const rollback = (c: { hash: string; short: string; title: string }) => r
     : done.commit + ' 的代码和当前提交一致，没有产生更改', true)
 })()
 
+export const resetHard = (c: { hash: string; short: string; title: string }) => run(async () => {
+  const s = app.state
+  if (!s?.branch) throw new Error('请先回到分支再重置')
+  if (!await ask(
+    `重置 ${repoName()} 的 ${s.branch} 分支到此版本？\n${c.short} · ${c.title}\n`
+    + '将执行 git reset --hard，移动当前分支指针，丢弃已暂存及未暂存的跟踪文件改动。阻碍目标文件恢复的未跟踪文件也可能被删除。重置后，目标版本之后的部分提交记录可能从当前分支历史中丢失。此操作仅影响本地仓库。',
+    '确认重置',
+  )) return
+  if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新选择提交')
+  const result = await call('reset_hard', {
+    repo: s.path, commit: c.hash, branch: s.branch, head: s.head, workspaceVersion: s.workspaceVersion,
+  })
+  app.openCommits.clear()
+  clearDiff(); render(result)
+  notice('已将 ' + s.branch + ' 重置到 ' + c.short, true)
+})()
+
 /* ---------- merges and conflicts ---------- */
 export function mergeMessage(m: any) {
   if (m.mode === 'conflict') return `正在把 ${m.source} 合并到 ${m.into}：${m.conflicts} 个文件有冲突。在「更改」里点开冲突文件，逐处选择保留哪边，全部解决后点「完成合并」`
@@ -315,7 +354,7 @@ export function background(id: string, fn: () => Promise<TaskResult>) {
     const prefix = () => (app.repo === repo ? '' : name + '：')
     try {
       const { result, message, warn } = await fn()
-      if (result && app.repo === repo) render(result)
+      if (result) updateRepo(result)
       if (message) notice(prefix() + message, !warn)
     } catch (e) {
       notice(prefix() + (e as Error).message)
@@ -341,7 +380,7 @@ export const fetchRemote = background('fetch', async () => {
 
 export const pull = background('pull', async () => {
   if (!app.state?.upstream) throw new Error('当前分支没有跟踪远端分支')
-  const result = await call('pull', { remote: app.remote, branch: app.state.branch })
+  const result = await call('pull', { remote: app.state.remote, branch: app.state.branch })
   const s = result.synced
   if (!s && result.diverged) return mergeUpstream(result)
   return { result, message: s.behind ? `拉取完成，${s.branch} 已快进 ${s.behind} 个提交` : `${s.branch} 已是最新` }
@@ -354,34 +393,39 @@ export const pushOne = background('push-one', async () => {
   return { result, ...pushMessage(result.pushed) }
 })
 
+export const forcePush = background('force-push', async () => {
+  const s = app.state!
+  const remote = app.remote
+  if (!s.branch || !s.head || !s.remotes.includes(remote)) throw new Error('请先选择分支和远端')
+  if (!await ask(
+    `强推 ${baseName(s.path)} 的 ${s.branch} 分支？\n目标：${remote}/${s.branch}\n`
+    + '将执行 git push --force，覆盖远端同名分支的提交历史，远端独有的提交可能丢失。',
+    '确认强推',
+  )) return {}
+  if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新确认强推')
+  const result = await call('force_push', { repo: s.path, remote, branch: s.branch, head: s.head })
+  return { result, message: `已强推到 ${remote}/${s.branch}` }
+})
+
 // 全自动推送: stage everything, commit with the typed message or an AI draft, then push the
 // current branch to every remote.
 export const autoPush = background('push', async () => {
   const state = app.state!
   if (!state.branch) throw new Error('请先检出一个分支')
   if (state.files.some(isConflict)) throw new Error('有未解决的冲突，请先处理再推送')
-  if (state.truncated) throw new Error('改动文件超过 3000 个，请用仓库列表里的「全自动推送」')
-  const repo = app.repo, branch = state.branch
-  const unstaged = state.files.filter(hasUnstaged).map(f => f.path)
-  let snap: Snapshot = unstaged.length ? await call('stage', { paths: unstaged, repo }) : state
-  if (app.repo === repo) render(snap)
-  let committed = ''
-  if (snap.staged && snap.tree) {
-    const tree = snap.tree
-    let message = app.repo === repo ? app.message.trim() : ''
-    if (!message) {
-      try {
-        const draft = await call('draft', { repo })
-        if (draft.tree !== tree) throw new Error('生成期间暂存区发生了变化，已停止，请重新操作')
-        message = draft.message
-      } catch (e) { throw new Error('改动已暂存，但生成提交信息失败：' + (e as Error).message) }
-    }
-    snap = await call('commit', { tree, branch, message, repo })
-    if (app.repo === repo) { render(snap); app.message = '' }
-    committed = '已提交「' + message.split('\n')[0] + '」\n'
+  const repo = app.repo
+  const typed = app.message.trim()
+  const generated = app.generatedMessage
+  // A previously generated message covers the then-staged tree, not further edits.
+  const message = generated && typed === generated.message && (state.truncated || state.files.some(hasUnstaged))
+    ? '' : typed
+  const result = await call('repo_push', { repo, branch: state.branch, head: state.head, allRemotes: true, message })
+  if (result.committed && app.repo === repo) {
+    app.message = ''
+    app.generatedMessage = null
   }
-  const result = await call('push_all', { branch, repo })
   const pushed = pushMessage(result.pushed)
+  const committed = result.committed ? '已提交「' + result.committed.message + '」\n' : ''
   return { result, message: committed + pushed.message, warn: pushed.warn }
 })
 

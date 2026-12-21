@@ -1,5 +1,8 @@
 """Shared initialization after the platform bootstrap has located Python, Git and Node."""
 import argparse
+from contextlib import contextmanager
+import http.client
+import json
 import os
 from pathlib import Path
 import shutil
@@ -22,7 +25,7 @@ def run(*args, cwd=ROOT, check=True):
 
 
 def output(*args):
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, errors='replace')
     return result.stdout.strip() if result.returncode == 0 else ''
 
 
@@ -34,12 +37,18 @@ def prepare_frontend():
     installed = WEB / 'node_modules'
     if not installed.is_dir():
         print('按锁文件安装前端依赖…', flush=True)
-        run(npm, 'ci', cwd=WEB)
-    elif subprocess.run([npm, 'ls', '--all'], cwd=WEB, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        run(npm, 'ci', '--include=dev', '--include=optional', cwd=WEB)
+    elif subprocess.run([npm, 'ls', '--all', '--include=dev'], cwd=WEB, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         print('补齐缺失或不兼容的前端依赖…', flush=True)
-        run(npm, 'install', cwd=WEB)
+        run(npm, 'install', '--include=dev', '--include=optional', cwd=WEB)
     else:
         print('前端依赖已可用，跳过安装。', flush=True)
+    native = subprocess.run(['node', '--input-type=module', '-e',
+                             "await import('rolldown'); await import('lightningcss')"],
+                            cwd=WEB, capture_output=True, text=True, errors='replace')
+    if native.returncode:
+        print('前端原生模块与当前系统或 Node.js 不兼容，按锁文件修复依赖…', flush=True)
+        run(npm, 'ci', '--include=dev', '--include=optional', cwd=WEB)
     print('构建前端…', flush=True)
     run(npm, 'run', 'build', cwd=WEB)
 
@@ -85,19 +94,30 @@ def prepare_ai():
 def listening_pids(port):
     if os.name == 'nt':
         command = (
-            f"Get-NetTCPConnection -State Listen -LocalPort {port} "
-            "-ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique"
+            "$ErrorActionPreference='Stop'; Get-NetTCPConnection -State Listen | "
+            f"Where-Object LocalPort -eq {port} | Select-Object -ExpandProperty OwningProcess -Unique"
         )
         result = subprocess.run(
             ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
-            capture_output=True, text=True
+            capture_output=True, text=True, errors='replace'
         )
-        if result.returncode != 0 and result.stderr.strip():
-            raise RuntimeError(f'无法检测端口 {port}：{result.stderr.strip()}')
+        if result.returncode != 0:
+            # netstat works on Windows editions where Get-NetTCPConnection is unavailable.
+            result = subprocess.run(['netstat', '-ano', '-p', 'TCP'], capture_output=True, text=True, errors='replace')
+            if result.returncode:
+                raise RuntimeError(f'无法检测端口 {port}：{result.stderr.strip()}')
+            pids = set()
+            for line in result.stdout.splitlines():
+                fields = line.split()
+                if (len(fields) == 5 and fields[0].upper() == 'TCP'
+                        and fields[1].endswith(f':{port}') and fields[2].endswith(':0')
+                        and fields[-1].isdigit()):
+                    pids.add(int(fields[-1]))
+            return pids
     else:
         result = subprocess.run(
             ['lsof', '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'],
-            capture_output=True, text=True
+            capture_output=True, text=True, errors='replace'
         )
         if result.returncode not in (0, 1) or result.stderr.strip():
             raise RuntimeError(f'无法检测端口 {port}：{result.stderr.strip()}')
@@ -110,7 +130,7 @@ def stop_listener(pid, force=False):
     print(f'关闭占用端口的进程 PID {pid}' + ('（强制）' if force else ''), flush=True)
     if os.name == 'nt':
         # Windows has no reliable SIGTERM equivalent for arbitrary TCP listeners.
-        result = subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True, text=True)
+        result = subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True, text=True, errors='replace')
         if result.returncode and 'not found' not in result.stdout.lower():
             # The process may already be exiting; verify the listening port below.
             print(result.stderr.strip() or result.stdout.strip(), flush=True)
@@ -135,7 +155,8 @@ def release_port(port):
         if not pids:
             raise RuntimeError(f'端口 {port} 已占用但无法识别进程，请检查权限。')
         for pid in pids:
-            stop_listener(pid, force=force)
+            if pid in listening_pids(port):
+                stop_listener(pid, force=force)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if not listening_pids(port) and not port_open(port):
@@ -166,47 +187,89 @@ def wait_for_service(port, previous_pids=(), process=None):
         if process is not None and process.poll() is not None:
             raise RuntimeError(f'服务启动失败（退出码 {process.returncode}）')
         pids = listening_pids(port)
-        if pids and not pids.intersection(previous_pids):
+        if pids and not pids.intersection(previous_pids) and (process is None or process.pid in pids):
             try:
                 request = urllib.request.Request(
                     f'http://127.0.0.1:{port}/api',
                     data=b'{"op":"version"}',
                     headers={'Content-Type': 'application/json', 'X-Local-Git-Panel': '1'}
                 )
-                with urllib.request.urlopen(request, timeout=1) as response:
-                    if response.status == 200:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(request, timeout=1) as response:
+                    result = json.load(response)
+                    if response.status == 200 and isinstance(result.get('data'), dict) and 'boot' in result['data']:
                         print(f'Git Panel 已启动：http://127.0.0.1:{port}/', flush=True)
                         return
-            except OSError:
+            except (OSError, ValueError, AttributeError, http.client.HTTPException):
                 pass
         time.sleep(0.25)
     raise RuntimeError(f'服务未能在端口 {port} 完成启动验证。')
+
+
+@contextmanager
+def initialization_lock():
+    # Do not run two dependency installs or compete for port 4368 at the same time.
+    path = Path.home() / '.config' / 'git-panel' / 'setup.lock'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a+b') as handle:
+        if handle.tell() == 0:
+            handle.write(b'0')
+            handle.flush()
+        deadline = time.monotonic() + 300
+        notified = False
+        while True:
+            handle.seek(0)
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not notified:
+                    print('另一个初始化程序正在运行，等待完成…', flush=True)
+                    notified = True
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('等待其他初始化程序超时')
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == 'nt':
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def start_service(port=4368):
     previous = listening_pids(port)
     service = managed_service(port)
     if service:
-        # KeepAlive agents otherwise respawn immediately after kill, racing our new process.
         print(f'检测到已托管的 Git Panel（PID {", ".join(map(str, sorted(previous)))}），正在重新启动。', flush=True)
         run('launchctl', 'kickstart', '-k', service)
         wait_for_service(port, previous)
-        return
+        return None
     release_port(port)
     process = subprocess.Popen([sys.executable, str(ROOT / 'server.py'), '--port', str(port)], cwd=ROOT)
     try:
         wait_for_service(port, previous, process)
-        process.wait()
-        if process.returncode:
-            raise RuntimeError(f'服务已退出（退出码 {process.returncode}）')
     except (KeyboardInterrupt, RuntimeError):
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        stop_process(process)
         raise
+    return process
 
 
 def main():
@@ -214,19 +277,28 @@ def main():
     parser.add_argument('--start', action='store_true', help='初始化后启动服务')
     parser.add_argument('--non-interactive', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    print('Python:', sys.version.split()[0])
-    print(output('git', '--version'))
-    prepare_node()
-    print('Node.js:', output('node', '--version'))
-    prepare_helper()
-    prepare_frontend()
-    prepare_git()
-    prepare_ai()
-    print('环境初始化完成。启动服务后访问 http://127.0.0.1:4368/')
-    if args.start:
-        start_service()
-    else:
-        print(f'启动命令："{sys.executable}" server.py')
+    process = None
+    with initialization_lock():
+        print('Python:', sys.version.split()[0])
+        print(output('git', '--version'))
+        prepare_node()
+        print('Node.js:', output('node', '--version'))
+        prepare_helper()
+        prepare_frontend()
+        prepare_git()
+        prepare_ai()
+        print('环境初始化完成。启动服务后访问 http://127.0.0.1:4368/')
+        if args.start:
+            process = start_service()
+        else:
+            print(f'启动命令："{sys.executable}" server.py')
+    if process:
+        try:
+            process.wait()
+            if process.returncode:
+                raise RuntimeError(f'服务已退出（退出码 {process.returncode}）')
+        except KeyboardInterrupt:
+            stop_process(process)
 
 
 if __name__ == '__main__':

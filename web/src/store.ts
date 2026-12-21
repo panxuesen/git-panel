@@ -9,6 +9,7 @@ export const app = reactive({
   repos: [] as Repo[],                // the repository list
   repo: '',                           // path of the selected repository
   allRepos: false,                    // 查看全部仓库 instead of following the project
+  generatingMessage: false,
   busy: false,                        // a foreground action (run) is in progress
   followSource: sessionPrefs.getItem('git-panel-follow-source') || 'auto',
   codexProject: sessionPrefs.getItem('git-panel-codex-project-override') || '',

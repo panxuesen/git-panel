@@ -1,0 +1,82 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { call } from '../store'
+
+const dialog = ref<HTMLDialogElement>()
+const config = ref({ protocol: 'anthropic', base_url: '', model: '', api_key: '' })
+const busy = ref(false)
+const status = ref('')
+const error = ref(false)
+
+async function open() {
+  status.value = ''
+  busy.value = true
+  dialog.value?.showModal()
+  try {
+    config.value = await call('ai_config')
+    error.value = false
+  } catch (e) {
+    error.value = true
+    status.value = String(e)
+  } finally { busy.value = false }
+}
+
+async function submit(test: boolean) {
+  busy.value = true
+  status.value = ''
+  error.value = false
+  try {
+    const result = await call(test ? 'test_ai_config' : 'save_ai_config', { config: config.value })
+    status.value = test ? '连接成功：' + result.message : '配置已保存'
+    if (!test) dialog.value?.close()
+  } catch (e) {
+    error.value = true
+    status.value = String(e)
+  } finally { busy.value = false }
+}
+</script>
+
+<template>
+  <button class="mini" @click="open">API 配置</button>
+  <dialog ref="dialog" class="api-settings" aria-labelledby="api-settings-title">
+    <div id="api-settings-title" class="ask-title">AI API 配置</div>
+    <div class="ask-body">用于生成 Git 提交说明。生成时会将暂存的代码差异发送至所选 API。</div>
+    <div class="api-recommendation">
+      <span>推荐使用 Groq · GPT-OSS-120B（免费额度每日刷新，速度快）</span>
+      <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申请 API Key ↗</a>
+    </div>
+    <form @submit.prevent="submit(false)">
+      <div class="ask-fields">
+        <label class="ask-field">接口类型
+          <select v-model="config.protocol" :disabled="busy">
+            <option value="openai">OpenAI 兼容（Chat Completions）</option>
+            <option value="anthropic">Anthropic 兼容（Messages）</option>
+          </select>
+        </label>
+        <label class="ask-field">Base URL
+          <input v-model.trim="config.base_url" required type="url" placeholder="https://openrouter.ai/api/v1" :disabled="busy">
+        </label>
+        <label class="ask-field">模型 ID
+          <input v-model.trim="config.model" required placeholder="openrouter/free" :disabled="busy">
+        </label>
+        <label class="ask-field">API Key（免密接口可留空）
+          <input v-model="config.api_key" type="password" autocomplete="off" :disabled="busy">
+        </label>
+      </div>
+      <div v-if="status" class="ask-body" :style="{ color: error ? '#ff9292' : undefined }" role="status">{{ status }}</div>
+      <div class="ask-actions">
+        <button type="button" :disabled="busy" @click="dialog?.close()">关闭</button>
+        <button type="button" :disabled="busy || !config.model || !config.base_url" @click="submit(true)">{{ busy ? '处理中…' : '测试连接' }}</button>
+        <button type="submit" class="primary" :disabled="busy">保存</button>
+      </div>
+    </form>
+  </dialog>
+</template>
+
+<style scoped>
+.api-settings { border: 1px solid #3b4d53; border-radius: 10px; background: #182226; color: var(--text); padding: 16px 18px; width: min(460px, calc(100vw - 32px)); box-shadow: 0 18px 48px #000c; }
+.api-settings::backdrop { background: #0009; }
+.api-recommendation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 12px; padding: 9px 10px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; color: var(--muted); }
+.api-recommendation a { color: var(--accent); white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.ask-field select { padding: 6px 8px; background: #12191c; color: var(--text); border: 1px solid var(--line2); border-radius: 6px; }
+</style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import ApiSettings from './components/ApiSettings.vue'
 import AskDialog from './components/AskDialog.vue'
 import BlameCard from './components/BlameCard.vue'
 import ChangesPanel from './components/ChangesPanel.vue'
@@ -134,6 +135,7 @@ onBeforeUnmount(() => notTwoColumn.removeEventListener('change', onMedia))
     </select>
     <button id="scope-toggle" class="mini" :class="{ loading: app.scopeLoading }" :aria-busy="app.scopeLoading || undefined"
             :disabled="app.busy" @click="toggleScope">{{ app.allRepos ? '跟随项目' : '查看全部仓库' }}</button>
+    <ApiSettings />
     <button id="refresh" class="mini" :disabled="app.busy" @click="refresh">刷新</button>
   </header>
   <div v-if="fileMode" class="file-warning">

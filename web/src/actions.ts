@@ -117,9 +117,14 @@ export const discard = (paths: string[], untracked: number) => run(async () => {
 
 export const generateMessage = run(async () => {
   if (!app.state?.staged) throw new Error('暂存区为空，无法生成提交信息')
-  const draft = await call('draft')
-  if (draft.tree !== app.state.tree) { await load(); throw new Error('暂存区已变，请重新生成') }
-  app.message = draft.message
+  app.generatingMessage = true
+  try {
+    const draft = await call('draft')
+    if (draft.tree !== app.state.tree) { await load(); throw new Error('暂存区已变，请重新生成') }
+    app.message = draft.message
+  } finally {
+    app.generatingMessage = false
+  }
 })
 
 export const commit = run(async () => {
@@ -432,7 +437,7 @@ export const REPO_ACTIONS: RepoAction[] = [
   { key: 'sync', label: '拉取', op: 'repo_sync', batch: true,
     title: '拉取：检查当前分支跟踪的远端有没有更新，并把当前分支快进到远端（只快进，分叉或会覆盖未提交改动时拒绝）' },
   { key: 'push', label: '全自动推送', batchLabel: '全部推送', op: 'repo_push', confirm: true, batch: true,
-    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送当前分支到它跟踪的远端（没有就推到 origin）。AI 生成会通过 Kiro Proxy 发送暂存区差异' },
+    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送当前分支到它跟踪的远端（没有就推到 origin）。AI 生成会通过已配置的 AI API 发送暂存区差异' },
   { key: 'bump', label: '升级版本号', op: 'bump_version', confirm: true,
     title: '升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）' },
 ]

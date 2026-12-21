@@ -19,7 +19,7 @@
 - Python 3（只用标准库）
 - Git
 - Node.js 20.19+ 或 22.12+（只在构建前端时需要）
-- 生成提交信息使用 GPT 5.6 Luna，需要本地 `http://127.0.0.1:3456/v1/messages` 上有兼容 Anthropic Messages API 的服务
+- 生成提交信息默认使用 Groq 的 GPT-OSS-120B，需填写 API Key。可在顶栏「API 配置」中选择 OpenAI 或 Anthropic 兼容接口，填写 Base URL、模型 ID 和可选的 API Key，并测试连接。配置保存在用户目录 `~/.config/git-panel/ai.json`。生成时暂存的 Git diff 会发送给所选模型服务。
 
 ## 启动
 

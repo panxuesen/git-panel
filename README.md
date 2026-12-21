@@ -13,37 +13,102 @@
 - 初始化 Git 仓库并设置远端 origin
 - 重新构建页面或修改 `server.py` 后自动热更新
 
-## 运行环境
+## 首次安装
 
-- macOS（跟随当前会话依赖辅助功能权限）
-- Python 3（只用标准库）
-- Git
-- Node.js 20.19+ 或 22.12+（只在构建前端时需要）
-- 生成提交信息默认使用 Groq 的 GPT-OSS-120B，需填写 API Key。可在顶栏「API 配置」中选择 OpenAI 或 Anthropic 兼容接口，填写 Base URL、模型 ID 和可选的 API Key，并测试连接。配置保存在用户目录 `~/.config/git-panel/ai.json`。生成时暂存的 Git diff 会发送给所选模型服务。
+Git Panel 支持 macOS 和 Windows。首次克隆仓库后，直接双击项目根目录中对应系统的文件即可检测环境、初始化并启动服务：
 
-## 启动
+- macOS：[Start-MacOS.command](Start-MacOS.command)
+- Windows：[Start-Windows.cmd](Start-Windows.cmd)
 
-编译辅助程序（用于读取 Claude 桌面端当前会话）：
+如果安装或启动失败，窗口会保留错误信息。安装完成后可再次双击运行。
+
+### 一键检测并初始化环境（命令行方式）
+
+也可在项目根目录运行下列命令。
+
+macOS（终端）：
 
 ```bash
+./setup.sh --start
+```
+
+Windows（PowerShell）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
+```
+
+脚本会：
+
+- 检测 Git、Python、Node.js 和 npm，只安装缺失或不兼容的工具。
+- 如 Node.js 版本不满足构建要求，自动查找 PATH、nvm、fnm、Volta、mise、asdf、Homebrew 等已安装的兼容版本并临时切换；找不到时，从 Node.js 官网下载兼容的 LTS 发行包，校验 SHA-256 后缓存于 `~/.config/git-panel/node/`，无需修改全局 Node.js 版本。
+- macOS 检测 Command Line Tools，按需编译 Swift 辅助程序；缺少工具时使用 Homebrew 或系统安装窗口。
+- Windows 使用 winget 按需补齐工具，跳过 macOS 专用辅助程序。如果 winget 不可用，先安装 Microsoft Store 的 App Installer。
+- 检查前端依赖，首次按锁文件安装，已有兼容依赖直接使用；随后构建网页。
+- 检查 Git 提交人名称和邮箱，缺失时询问是否填写。
+- 检查已有 AI 配置，首次运行时可选填 Groq API Key。
+- 提示需要手动完成的辅助功能权限和远端认证。
+- 启动时检查 4368 端口，结束旧监听进程并确认释放后重新启动；如果是当前项目的 macOS LaunchAgent，则直接重启托管服务，避免自动拉起导致端口冲突。启动后自动验证本地 API。
+
+脚本可重复执行。已可用的不同版本无需重新安装，现有 Git 和 AI 设置会保留。如果系统工具安装弹出窗口，完成后重新运行脚本即可。
+
+仅初始化、不启动服务时，macOS 执行 `./setup.sh`，Windows 执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`。自动化场景可分别添加 `--non-interactive` 或 `-NonInteractive`，跳过 Git 身份和 API Key 的填写提示。
+
+启动后打开 <http://127.0.0.1:4368/>。
+
+### 运行依赖
+
+| 依赖 | 要求与用途 |
+| --- | --- |
+| Git | 执行版本管理操作 |
+| Python | 3.9+，运行后端；仅使用标准库，无需 pip 安装第三方包 |
+| Node.js / npm | Node.js 20.19.0 至 20.x 最新版，或 22.12+，构建前端 |
+| macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex 当前会话时使用 |
+| AI API Key | 仅使用 AI 生成提交说明时需要（免密接口可留空） |
+
+无需安装 Kiro Proxy、Docker、MySQL 或 Redis。
+
+### 手动安装和启动
+
+macOS 如需自动跟随当前会话，先安装系统命令行工具（已有可跳过）并编译辅助程序：
+
+```bash
+xcode-select --install
 swiftc -O claude-session.swift -o claude-session
 ```
 
-构建前端（Vue 3 + Vite + TypeScript，需要 Node 20.19+ 或 22.12+）：
+macOS / Windows 均需要从项目根目录安装和构建前端：
 
 ```bash
-cd web && npm install && npm run build
+cd web
+npm ci
+npm run build
+cd ..
 ```
 
 构建产物在 `web/dist`，由 `server.py` 直接提供；重新构建后已打开的页面会自动刷新。
 
-启动服务：
+macOS 启动：
 
 ```bash
 python3 server.py --port 4368
 ```
 
-然后打开 <http://127.0.0.1:4368>。首次使用需要在"系统设置 → 隐私与安全性 → 辅助功能"里给运行服务的程序授权。
+Windows 启动：
+
+```powershell
+py -3 server.py --port 4368
+```
+
+若使用的 Python 安装提供 `python` 而非 `py` 命令，也可执行 `python server.py --port 4368`。
+
+### 首次配置
+
+- **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序，可选择“查看全部仓库”并通过 `--root` 指定扫描目录。
+- **Git 提交身份**：使用已有设置，也可在页面设置仓库提交人。若需要全局配置，执行 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"`。
+- **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
+- **AI API**：推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
+- **Claude Code 入口**：首次启动服务时，如果检测到 Claude Code 已安装，会自动注册 SessionStart 钩子，便于在桌面端打开 Git Panel。
 
 常用参数：
 
@@ -74,6 +139,10 @@ cd web && npm run dev
 
 | 文件 | 作用 |
 | --- | --- |
+| `Start-MacOS.command` / `Start-Windows.cmd` | 双击初始化并启动服务 |
+| `setup.sh` / `setup.ps1` | macOS / Windows 一键环境检测和初始化入口 |
+| `setup_env.py` | 公共初始化逻辑，检测依赖、构建前端及首次配置 |
+| `setup_node.py` | 自动查找、切换或下载兼容 Node.js 版本 |
 | `server.py` | HTTP 服务和全部 Git 操作，提供 `web/dist` 里的页面 |
 | `web/src/App.vue` | 页面布局和顶栏 |
 | `web/src/components/` | 各面板：仓库、提交、更改、提交图、差异、冲突编辑器，以及对话框、下拉框、悬停卡片 |

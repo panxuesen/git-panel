@@ -167,11 +167,18 @@ export const stash = run(async () => {
   notice('已储藏全部改动，工作区已恢复干净（共 ' + result.stashCount + ' 条储藏）', true)
 })
 
-export const stashPop = run(async () => {
-  const result = await call('stash_pop')
+export const stashFile = run(async (path: string) => {
+  const result = await call('stash_file', { path })
+  if (app.activeKey === 'staged:' + path || app.activeKey === 'unstaged:' + path) clearDiff()
+  render(result)
+  notice('已储藏 ' + path + ' 的改动（共 ' + result.stashCount + ' 条储藏）', true)
+})
+
+export const stashPop = run(async (entry: Snapshot['stashes'][number]) => {
+  const result = await call('stash_pop', { ref: entry.ref, hash: entry.hash })
   clearDiff(); render(result)
   if (result.popConflict) notice('弹出时有冲突：冲突文件已标在「合并冲突」里，点开文件逐处选择保留哪边，再点 ✓ 标记已解决。这条储藏没有删除，解决后可以手动删掉')
-  else notice('已弹出最近一次储藏' + (result.stashCount ? '，还剩 ' + result.stashCount + ' 条' : ''), true)
+  else notice('已弹出 ' + entry.ref + (result.stashCount ? '，还剩 ' + result.stashCount + ' 条' : ''), true)
 })
 
 /* ---------- branches ---------- */

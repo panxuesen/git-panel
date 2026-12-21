@@ -74,6 +74,22 @@ const identityTitle = computed(() => {
 
 /* ---------- buttons ---------- */
 const stashes = computed(() => s.value?.stashCount || 0)
+const stashDd: DdConfig = {
+  id: 'stash-pop', title: '选择要弹出的储藏', searchable: true, minWidth: 360,
+  searchPlaceholder: '搜索储藏记录', empty: () => '没有储藏记录',
+  value: () => '',
+  items: () => (s.value?.stashes || []).map(entry => ({
+    value: entry.ref + ':' + entry.hash,
+    label: entry.ref + ' · ' + entry.message,
+    sub: entry.date,
+    title: entry.ref + ' · ' + entry.message + '\n' + entry.date,
+  })),
+  onSelect: item => {
+    const entry = s.value?.stashes?.find(stash => stash.ref + ':' + stash.hash === item.value)
+    if (entry) stashPop(entry)
+  },
+}
+
 function onPush() {
   if (!running('push')) autoPush()
 }
@@ -191,9 +207,12 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
               @click="onBump">升级版本号</button>
       <button id="stash" :disabled="busy || !s?.files.length || s.files.some(isConflict)"
               title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净" @click="stash">储藏</button>
-      <button id="stash-pop" :disabled="busy || !stashes"
-              :title="stashes ? '弹出：把最近一次储藏的改动恢复到工作区并删除这条储藏（共 ' + stashes + ' 条储藏）。恢复时有冲突会保留这条储藏' : '弹出：没有储藏'"
-              @click="stashPop">{{ stashes ? '弹出 ' + stashes : '弹出' }}</button>
+      <button id="stash-pop" class="repo-pick" :disabled="busy || !stashes"
+              aria-haspopup="listbox" :aria-expanded="ddIsOpen('stash-pop')"
+              :title="stashes ? '选择一条储藏记录，执行 git stash pop；恢复冲突时保留该记录' : '弹出：没有储藏'"
+              @click="toggleDropdown(stashDd, $event.currentTarget as HTMLElement)">
+        {{ stashes ? '弹出 ' + stashes : '弹出' }}<span class="dd-caret" aria-hidden="true"></span>
+      </button>
     </div>
     <div id="notice" role="status" aria-live="polite" :class="{ ok: app.notice.ok }"
          :data-more="noticeMore || undefined" @click="onNoticeClick">{{ app.notice.text }}</div>

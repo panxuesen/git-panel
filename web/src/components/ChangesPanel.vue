@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { discard, markResolved, mergeAbort, mergeCommit, mutate, openConflict, openWorkingFile } from '../actions'
+import { discard, markResolved, mergeAbort, mergeCommit, mutate, openConflict, openWorkingFile, stashFile } from '../actions'
 import { hasStaged, hasUnstaged, isConflict, letter } from '../lib/format'
 import type { FileEntry } from '../lib/types'
 import { app, saveCollapsed } from '../store'
@@ -92,6 +92,9 @@ const left = computed(() => conflicts.value.length)
               <span class="tag" :class="letter(f, g.id === 'staged')">{{ letter(f, g.id === 'staged') }}</span>
               <FilePath :path="f.path" :old="f.old" />
               <span class="row-actions">
+                <button v-if="g.id !== 'conflict'" class="mini" :disabled="app.busy || !!s.merging || !!conflicts.length"
+                        :title="'储藏此文件的全部改动 ' + f.path" :aria-label="'储藏 ' + f.path"
+                        @click.stop="stashFile(f.path)" @keydown.enter.stop>储藏</button>
                 <button v-if="g.id === 'staged'" class="icon" :title="'取消暂存 ' + f.path" :aria-label="'取消暂存 ' + f.path"
                         :disabled="app.busy" @click.stop="mutate('unstage', [f.path])">−</button>
                 <template v-if="g.id === 'unstaged'">
@@ -113,6 +116,9 @@ const left = computed(() => conflicts.value.length)
             <span class="tag" :class="letter(f, false)">{{ letter(f, false) }}</span>
             <FilePath :path="f.path" :old="f.old" />
             <span class="row-actions">
+              <button class="mini" :disabled="app.busy || !!s.merging"
+                      :title="'储藏此文件的全部改动 ' + f.path" :aria-label="'储藏 ' + f.path"
+                      @click.stop="stashFile(f.path)" @keydown.enter.stop>储藏</button>
               <button class="icon discard" :disabled="app.busy"
                       :title="discardTitle(f)" :aria-label="discardTitle(f)"
                       @click.stop="onDiscard([f])">−</button>

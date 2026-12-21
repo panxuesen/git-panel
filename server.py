@@ -505,6 +505,7 @@ def snapshot(repo, *, include_index=True):
         tree = git(repo, 'write-tree').strip() if include_index and not any(
             f['code'] in CONFLICTS for f in files
         ) else ''
+        stashes = stash_list(repo)
         return {
             'workspaceVersion': workspace_version(repo, files),
             **repo_summary(repo, files),
@@ -516,7 +517,8 @@ def snapshot(repo, *, include_index=True):
             'remotes': git(repo, 'remote').splitlines(),
             'remoteUrls': remote_urls(repo),
             'identity': commit_identity(repo),
-            'stashCount': stash_count(repo),
+            'stashCount': len(stashes),
+            'stashes': stashes,
             'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
             'detachedFrom': detached_from(repo),
             'merging': merge_state(repo),
@@ -625,10 +627,10 @@ def resolve_commit(repo, value):
         raise ValueError('找不到该提交，请刷新') from None
 
 
-def git_bytes(repo, args, data=None, limit=35):
+def git_bytes(repo, args, data=None, limit=35, extra_env=None):
     """Like git() but with bytes in/out (for blobs and `blame --contents -`)."""
     p = subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True, timeout=limit,
-                       env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+                       env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', **(extra_env or {})},
                        **PROCESS_OPTIONS)
     if p.returncode != 0:
         raise ValueError(p.stderr.decode('utf-8', 'replace').strip()[:600] or 'Git 命令失败')
@@ -937,7 +939,7 @@ def draft(repo, context=None):
 
 NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all', 'force_push',
            'repo_fetch', 'repo_sync', 'repo_push', 'bump_version'}
-LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_pop',
+LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_file', 'stash_pop',
                 'rollback', 'reset_hard', 'checkout_commit', 'set_remote', 'set_identity',
                 'conflict_resolve', 'conflict_take', 'conflict_reset', 'conflict_mark',
                 'merge_abort', 'merge_commit'}
@@ -1999,6 +2001,19 @@ def local_action(op, repo, data):
                 raise ValueError('请输入提交信息或先生成')
             git(repo, 'commit', '-m', message.strip(), limit=180)
             return snapshot(repo)
+        if op == 'stash_file':
+            files = status_files(repo)
+            if any(f['code'] in CONFLICTS for f in files):
+                raise ValueError('有未解决的冲突，请先处理再储藏')
+            entry = next((f for f in files if f['path'] == data.get('path')), None)
+            if entry is None:
+                raise ValueError('文件状态已变化，请刷新后重新选择')
+            if not has_head(repo):
+                raise ValueError('仓库还没有任何提交，无法储藏')
+            if merge_state(repo):
+                raise ValueError('请先完成或放弃合并，再储藏文件')
+            stash_file(repo, entry)
+            return snapshot(repo)
         if op == 'stash':
             # 储藏: save every change, untracked files included, and clean the work tree.
             if any(f['code'] in CONFLICTS for f in status_files(repo)):
@@ -2044,12 +2059,17 @@ def local_action(op, repo, data):
             git(repo, 'switch', '--no-overwrite-ignore', '--detach', commit, limit=60)
             return snapshot(repo)
         if op == 'stash_pop':
-            # 弹出: apply the newest stash and drop it. On conflicts Git keeps the stash.
-            if not stash_count(repo):
+            # Apply the selected stash and drop it only on success.
+            stashes = stash_list(repo)
+            if not stashes:
                 raise ValueError('没有储藏可弹出')
+            ref = data.get('ref', stashes[0]['ref'])
+            selected = next((entry for entry in stashes if entry['ref'] == ref), None)
+            if selected is None or ('ref' in data and selected['hash'] != data.get('hash')):
+                raise ValueError('储藏记录已变化，请刷新后重新选择')
             if any(f['code'] in CONFLICTS for f in status_files(repo)):
                 raise ValueError('有未解决的冲突，请先处理再弹出')
-            p = subprocess.run(['git', '-C', str(repo), 'stash', 'pop'],
+            p = subprocess.run(['git', '-C', str(repo), 'stash', 'pop', ref],
                                capture_output=True, encoding='utf-8', errors='replace', timeout=120,
                                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, **PROCESS_OPTIONS)
             result = snapshot(repo)
@@ -2145,11 +2165,37 @@ def move_to_trash(repo, paths):
         recycle_file(src)
 
 
+def stash_file(repo, entry):
+    paths = list(dict.fromkeys(p for p in (entry['old'], entry['path']) if p))
+    # Git stash push with a pathspec can still capture unrelated staged files.
+    # Build an isolated index containing HEAD and only the selected staged changes.
+    patch = git_bytes(repo, ['--literal-pathspecs', 'diff', '--cached', '--binary',
+                             '--no-ext-diff', '--no-renames', 'HEAD', '--', *paths])
+    before = stash_list(repo)
+    with tempfile.TemporaryDirectory(prefix='git-panel-stash-') as temp:
+        env = {'GIT_INDEX_FILE': str(Path(temp) / 'index')}
+        git_bytes(repo, ['read-tree', 'HEAD'], extra_env=env)
+        if patch:
+            git_bytes(repo, ['apply', '--cached', '--binary'], data=patch, extra_env=env)
+        git_bytes(repo, ['stash', 'push', '--include-untracked', '-m', '文件：' + entry['path'],
+                         '--', *(':(literal)' + p for p in paths)], limit=120, extra_env=env)
+    if stash_list(repo) == before:
+        raise ValueError('文件没有可储藏的改动，请刷新')
+    # The real index retains unrelated staged files and must only reset the selected paths.
+    if patch:
+        git(repo, 'restore', '--staged', '--', *paths)
+
+
+def stash_list(repo):
+    entries = []
+    for line in git(repo, 'stash', 'list', '--format=%gd%x00%H%x00%ci%x00%gs').splitlines():
+        ref, commit, date, message = line.split('\0', 3)
+        entries.append({'ref': ref, 'hash': commit, 'date': date, 'message': message})
+    return entries
+
+
 def stash_count(repo):
-    try:
-        return len(git(repo, 'stash', 'list').splitlines())
-    except ValueError:
-        return 0
+    return len(stash_list(repo))
 
 
 DIST = ROOT / 'web' / 'dist'

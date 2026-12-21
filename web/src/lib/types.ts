@@ -27,6 +27,7 @@ export interface Snapshot extends Summary {
   remoteUrls: Record<string, string>
   identity: Identity
   stashCount: number
+  stashes: { ref: string; hash: string; date: string; message: string }[]
   head: string
   detachedFrom: { name: string; hash: string } | null
   merging: { head: string; message: string } | null

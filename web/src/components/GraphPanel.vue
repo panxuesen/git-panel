@@ -80,7 +80,7 @@ defineExpose({ alignCommitFiles })
           <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
                   :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
           <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
-                  :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)">回滚</button>
+                  :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)" @keydown.enter.stop>回滚</button>
           <button class="mini g-roll g-reset" title="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
                   :disabled="app.busy || detached" @click.stop="resetHard(g.commit)" @keydown.enter.stop>重置到此版本</button>
           <span v-if="refsOf(g).length" class="refs" :style="{ '--lane': g.color }">

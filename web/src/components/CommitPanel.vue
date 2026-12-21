@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  autoPush, branchItems, commit, editIdentity, editRemote, execRepoAction, fetchAllRemotes, fetchRemote, forcePush,
+  addBranchButton, autoPush, branchActions, branchItems, commit, deleteRemote, editIdentity, editRemote, execRepoAction, fetchAllRemotes, fetchRemote, forcePush,
   generateMessage, pull, pushOne, pushToRemote, REPO_ACTIONS, stash, stashPop, switchBranch,
 } from '../actions'
 import { baseName, isConflict } from '../lib/format'
@@ -26,6 +26,7 @@ const branchDd: DdConfig = {
   items: () => (app.state ? branchItems(app.state) : []),
   value: () => app.state?.branch || '',
   onSelect: item => switchBranch(item.value),
+  rowActions: item => branchActions(s.value, item),
   // Fetch once per repository each time the list is opened after a refresh.
   onOpen: () => {
     if (!app.state?.remotes.length || fetchedFor.path === app.state.path) return
@@ -33,30 +34,38 @@ const branchDd: DdConfig = {
     fetchAllRemotes('branch-select')
   },
   footer: () => {
-    if (!app.state?.remotes.length) return ['没有配置远端']
-    return ['本地 ' + app.state.branches.length + ' · 远端 ' + app.state.remoteBranches.length,
-      { label: app.fetchingAll ? '拉取中…' : '重新拉取远端分支', disabled: app.fetchingAll, onClick: () => fetchAllRemotes('branch-select') }]
+    const state = app.state
+    if (!state) return []
+    const parts: ReturnType<NonNullable<DdConfig['footer']>> = [
+      '本地 ' + state.branches.length + ' · 远端 ' + state.remoteBranches.length,
+      addBranchButton(state),
+    ]
+    if (state.remotes.length) parts.push({
+      label: app.fetchingAll ? '拉取中…' : '重新拉取远端分支', disabled: app.fetchingAll,
+      onClick: () => fetchAllRemotes('branch-select'),
+    })
+    return parts
   },
 }
 const remoteDd: DdConfig = {
-  id: 'remote', title: '远端', minWidth: 300, empty: () => '没有远端',
+  id: 'remote', title: '远端', minWidth: 360, empty: () => '没有远端',
   items: () => (app.state?.remotes || []).map(r => ({ value: r, label: r, sub: r === app.state!.remote ? '当前分支跟踪的远端' : '' })),
   value: () => app.remote,
   onSelect: item => { app.remote = item.value },
   // Per-remote push.
-  rowAction: item => {
+  rowActions: item => {
     const pushing = app.tasks.has('remote:' + item.value)
-    return {
+    return [{
       label: '推送',
       cls: pushing ? 'loading' : '',
-      title: '只把当前分支推送到 ' + item.value + ' 的同名分支',
+      title: '将当前分支推送到 ' + item.value + '/' + (s.value?.pushBranch || s.value?.branch || ''),
       disabled: [...app.tasks.keys()].some(k => k.startsWith('remote:')) || !app.state?.branch || app.tasks.has('push'),
       onClick: () => pushToRemote(item.value),
-    }
+    }, { label: '编辑', title: '编辑远端名称和地址', disabled: busy.value, onClick: () => editRemote(item.value) },
+       { label: '删除', cls: 'g-reset', title: '删除远端配置', disabled: busy.value, onClick: () => deleteRemote(item.value) }]
   },
   footer: () => {
     const parts = [{ label: app.state?.remotes.length ? '添加远端' : '设置远端地址', onClick: () => editRemote() }]
-    if (app.remote) parts.unshift({ label: '修改 ' + app.remote + ' 地址', onClick: () => editRemote(app.remote) })
     return parts
   },
 }
@@ -98,10 +107,10 @@ function onPushOne() {
 }
 const pushTitle = computed(() => (s.value?.remotes.length
   ? '全自动推送：暂存全部改动，用 AI 生成提交信息并提交（提交信息框里已填写时直接用它），再把当前分支推送到全部远端（'
-    + s.value.remotes.join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会通过已配置的 AI API 发送暂存区差异'
+    + s.value.remotes.map(r => r + '/' + (s.value?.pushBranch || s.value?.branch)).join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会通过已配置的 AI API 发送暂存区差异'
   : '没有配置远端'))
 const pushOneTitle = computed(() => (!s.value?.remotes.length ? '没有配置远端'
-  : '推送：只把当前分支推送到所选远端（' + (app.remote || s.value.remotes[0]) + '）的同名分支，不提交任何改动'))
+  : '推送：只把当前分支推送到所选远端（' + (app.remote || s.value.remotes[0]) + '/' + (s.value.pushBranch || s.value.branch) + '），不提交任何改动'))
 
 // 升级版本号 for the selected repository: the same action as on its repository row.
 async function onBump() {
@@ -194,7 +203,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
               @click="onPush">全自动推送</button>
       <button id="force-push" class="g-reset" :class="{ loading: running('force-push') }"
               :disabled="busy || running('force-push') || !s?.branch || !s?.head || !s?.remotes.includes(app.remote)"
-              :title="'强推（git push --force）：覆盖所选远端 ' + app.remote + ' 的同名分支提交历史'"
+              :title="'强推（git push --force）：覆盖 ' + app.remote + '/' + (s?.pushBranch || s?.branch || '') + ' 的提交历史'"
               @click="forcePush">强推</button>
       <button id="pull-from" class="repo-pick" aria-haspopup="listbox" :aria-expanded="!!s && pickerOpen(s.path, 'pull', 'main')"
               :class="{ loading: !!s && app.repoTasks.get(s.path) === 'pull' }"

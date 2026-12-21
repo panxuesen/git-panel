@@ -5,7 +5,7 @@ import { reactive } from 'vue'
 import { closeDropdown } from './dropdown'
 import { hideTip } from './tip'
 
-export interface AskField { label: string; value?: string; placeholder?: string }
+export interface AskField { label: string; value?: string; placeholder?: string; checkbox?: boolean }
 
 export const askState = reactive({
   open: false,

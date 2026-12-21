@@ -309,7 +309,8 @@ tr.cf-ours-mark td{background:#1d4434}tr.cf-theirs-mark td{background:#1b3c5c}tr
 .dd-group .count{font-weight:400}
 .dd-opt{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px;cursor:pointer;font-size:12px;min-height:26px}
 .dd-opt.active{background:var(--hover)}
-.dd-opt[aria-disabled="true"]{opacity:.5;cursor:default}
+.dd-opt[aria-disabled="true"]{cursor:default}
+.dd-opt[aria-disabled="true"]> :not(.dd-row-act){opacity:.5}
 .dd-check{flex:none;width:12px;color:var(--accent);font-size:11px}
 .dd-main{flex:1;min-width:0;display:flex;flex-direction:column}
 .dd-text{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -321,6 +322,7 @@ tr.cf-ours-mark td{background:#1d4434}tr.cf-theirs-mark td{background:#1b3c5c}tr
 .dd-status.err{color:var(--warn)}
 .dd-empty{font-size:12px;color:var(--muted);padding:10px;text-align:center}
 .dd-foot{border-top:1px solid var(--line);padding:6px;display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+.dd-foot{flex-wrap:wrap}
 .dd-foot button{margin-left:auto}
 html,body{max-width:100%;overflow-x:hidden}
 /* Default: repo list | working area, with the diff full-width underneath. The page scrolls vertically. */
@@ -424,6 +426,8 @@ section[data-collapsed] .hint-text{display:none}
 .ask-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 .ask-field input{background:#12191c;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;font:12px var(--mono);color:var(--text)}
 .ask-field input:focus{outline:none;border-color:var(--accent)}
+.ask-check{flex-direction:row;align-items:center;gap:6px}
+.ask-check input{margin:0;accent-color:var(--accent)}
 .repo-init{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:8px 2px;font-size:12px;color:var(--muted)}
 .repo-init code{font:11.5px var(--mono);color:var(--text);overflow-wrap:anywhere}
 .ask-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}

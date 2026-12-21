@@ -116,6 +116,59 @@ class GitOperations(unittest.TestCase):
         for remote in (origin, second):
             self.assertEqual(server.git(str(remote), 'rev-parse', 'refs/heads/main').strip(), result['head'])
 
+    def test_remote_branch_rename_and_delete_update_tracking(self):
+        base = self.commit_file('initial\n')
+        origin = self.bare('origin')
+        self.git('push', '-u', 'origin', 'main')
+        self.git('branch', 'other')
+        self.git('branch', '--set-upstream-to=origin/main', 'other')
+        self.git('push', 'origin', 'main:existing')
+
+        branch = next(r for r in self.op('status')['remoteBranches'] if r['name'] == 'origin/main')
+        payload = {'name': branch['name'], 'hash': branch['hash']}
+        with self.assertRaisesRegex(ValueError, '同名'):
+            server.network_action('rename_remote_branch', str(self.repo), {**payload, 'newName': 'existing'})
+
+        state = server.network_action('rename_remote_branch', str(self.repo), {**payload, 'newName': 'feature/new'})
+        self.assertEqual(state['head'], base)
+        self.assertEqual(state['branch'], 'main')
+        self.assertEqual(state['upstream'], 'origin/feature/new')
+        self.assertEqual(state['pushBranch'], 'feature/new')
+        self.assertEqual(self.git('config', 'branch.other.merge'), 'refs/heads/feature/new')
+        self.assertEqual(server.git(str(origin), 'rev-parse', 'refs/heads/feature/new').strip(), base)
+        self.assertEqual(server.git(str(origin), 'rev-parse', '--verify', '--quiet',
+                                    'refs/heads/main', ok=(0, 1)).strip(), '')
+
+        branch = next(r for r in state['remoteBranches'] if r['name'] == 'origin/feature/new')
+        self.commit_file('newer\n')
+        self.git('push', 'origin', 'main:feature/new')
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            server.network_action('delete_remote_branch', str(self.repo), {'name': branch['name'], 'hash': branch['hash']})
+
+        branch = next(r for r in self.op('status')['remoteBranches'] if r['name'] == 'origin/feature/new')
+        state = server.network_action('delete_remote_branch', str(self.repo), {'name': branch['name'], 'hash': branch['hash']})
+        self.assertEqual(state['upstream'], '')
+        self.assertEqual(state['pushBranch'], 'main')
+        self.assertEqual({b['name'] for b in state['branches']}, {'main', 'other'})
+        self.assertEqual(server.git(str(self.repo), 'config', '--get', 'branch.other.merge', ok=(0, 1)).strip(), '')
+        self.assertEqual(server.git(str(origin), 'rev-parse', 'refs/heads/existing').strip(), base)
+
+    def test_remote_branch_rename_is_atomic_when_deletion_is_rejected(self):
+        base = self.commit_file('initial\n')
+        origin = self.bare('origin')
+        self.git('push', '-u', 'origin', 'main')
+        server.git(str(origin), 'symbolic-ref', 'HEAD', 'refs/heads/main')
+        server.git(str(origin), 'config', 'receive.denyDeleteCurrent', 'true')
+        branch = next(r for r in self.op('status')['remoteBranches'] if r['name'] == 'origin/main')
+        with self.assertRaisesRegex(ValueError, '远端分支操作失败'):
+            server.network_action('rename_remote_branch', str(self.repo), {
+                'name': branch['name'], 'hash': branch['hash'], 'newName': 'renamed',
+            })
+        self.assertEqual(server.git(str(origin), 'rev-parse', 'refs/heads/main').strip(), base)
+        self.assertEqual(server.git(str(origin), 'rev-parse', '--verify', '--quiet',
+                                    'refs/heads/renamed', ok=(0, 1)).strip(), '')
+        self.assertEqual(self.op('status')['upstream'], 'origin/main')
+
     def test_rollback_preserves_ignored_parent(self):
         self.write('old', 'dir/file')
         self.git('add', '-A')

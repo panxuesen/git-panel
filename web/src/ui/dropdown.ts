@@ -24,6 +24,7 @@ export interface DdConfig {
   empty?: () => string
   footer?: () => (string | DdButton)[]
   rowAction?: (item: DdItem) => DdButton | null
+  rowActions?: (item: DdItem) => DdButton[]
   onSelect: (item: DdItem) => void
   onOpen?: () => void
   reselect?: boolean                 // call onSelect even for the current value

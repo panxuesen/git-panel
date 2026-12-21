@@ -446,13 +446,13 @@ def branch_list(repo):
 def remote_branches(repo):
     """Remote-tracking branches, newest first; symbolic refs like origin/HEAD are skipped."""
     out = git(repo, 'for-each-ref', '--sort=-committerdate',
-              '--format=%(refname:lstrip=2)%09%(symref)%09%(committerdate:iso-strict)%09%(authorname)',
+              '--format=%(refname:lstrip=2)%09%(symref)%09%(committerdate:iso-strict)%09%(authorname)%09%(objectname)',
               'refs/remotes')
     branches = []
     for line in out.splitlines():
-        name, symref, date, author = (line.split('\t') + ['', '', '', ''])[:4]
+        name, symref, date, author, commit = (line.split('\t') + ['', '', '', '', ''])[:5]
         if name and not symref and '/' in name:
-            branches.append({'name': name, 'date': date, 'author': author})
+            branches.append({'name': name, 'date': date, 'author': author, 'hash': commit})
     return branches
 
 
@@ -506,9 +506,11 @@ def snapshot(repo, *, include_index=True):
             f['code'] in CONFLICTS for f in files
         ) else ''
         stashes = stash_list(repo)
+        summary = repo_summary(repo, files)
         return {
             'workspaceVersion': workspace_version(repo, files),
-            **repo_summary(repo, files),
+            **summary,
+            'pushBranch': push_target_ref(repo, summary['branch']).removeprefix('refs/heads/') if summary['branch'] else '',
             'status': git(repo, 'status', '--short', '--branch').splitlines()[0],
             'files': files[:MAX_FILES],
             'truncated': len(files) > MAX_FILES,
@@ -937,10 +939,10 @@ def draft(repo, context=None):
     return message
 
 
-NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all', 'force_push',
+NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all', 'force_push', 'rename_remote_branch', 'delete_remote_branch',
            'repo_fetch', 'repo_sync', 'repo_push', 'bump_version'}
 LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_file', 'stash_pop',
-                'rollback', 'reset_hard', 'checkout_commit', 'set_remote', 'set_identity',
+                'rollback', 'reset_hard', 'checkout_commit', 'set_remote', 'remove_remote', 'create_branch', 'rename_branch', 'delete_branch', 'set_identity',
                 'conflict_resolve', 'conflict_take', 'conflict_reset', 'conflict_mark',
                 'merge_abort', 'merge_commit'}
 WRITES = NETWORK | LOCAL_WRITES | {'draft'}
@@ -1137,7 +1139,22 @@ def set_remote(repo, data):
         raise ValueError('远端名称只能用字母、数字、点、下划线和短横线，例如 origin')
     url = check_remote_url(data.get('url'))
     existing = git(repo, 'remote').splitlines()
-    if name in existing:
+    old_name = data.get('oldName')
+    if old_name is not None:
+        old_name = check_remote(repo, old_name)
+        if old_name != name:
+            if name in existing:
+                raise ValueError('远端名称已存在')
+            git(repo, 'remote', 'rename', '--', old_name, name)
+            try:
+                git(repo, 'remote', 'set-url', '--', name, url)
+            except ValueError:
+                git(repo, 'remote', 'rename', '--', name, old_name)
+                raise
+        else:
+            git(repo, 'remote', 'set-url', '--', name, url)
+        mode = 'updated'
+    elif name in existing:
         git(repo, 'remote', 'set-url', '--', name, url)
         mode = 'updated'
     else:
@@ -1733,9 +1750,7 @@ def repo_push(repo, data=None):
             git(repo, 'add', '-A')
         staged = [p for p in git(repo, 'diff', '--cached', '--name-only', '-z').split('\0') if p]
         context = staged_context(repo) if staged else None
-        target_ref = ''
-        if tracked and not all_remotes:
-            target_ref = git(repo, 'config', '--get', f'branch.{branch}.merge', ok=(0, 1)).strip()
+        target_ref = push_target_ref(repo, branch)
     committed = None
     if staged:
         if not message:
@@ -1804,18 +1819,95 @@ def bump_version(repo):
     return result
 
 
+def push_target_ref(repo, branch):
+    # A local rename keeps Git's upstream configuration. Use its branch name for
+    # every push target, including mirrors, even when the remote-tracking ref is gone.
+    remote = git(repo, 'config', '--get', f'branch.{branch}.remote', ok=(0, 1)).strip()
+    merge = git(repo, 'config', '--get', f'branch.{branch}.merge', ok=(0, 1)).strip()
+    if remote in git(repo, 'remote').splitlines() and merge.startswith('refs/heads/'):
+        return merge
+    return f'refs/heads/{branch}'
+
+
 def push_one(repo, remote, branch, set_upstream=False, target_ref=''):
+    target_ref = target_ref or push_target_ref(repo, branch)
     try:
         git(repo, 'push', *(['--set-upstream'] if set_upstream else []), '--', remote,
-            f'refs/heads/{branch}:{target_ref or f"refs/heads/{branch}"}', limit=120)
-        return {'remote': remote, 'ok': True, 'message': ''}
+            f'refs/heads/{branch}:{target_ref}', limit=120)
+        return {'remote': remote, 'branch': target_ref.removeprefix('refs/heads/'), 'ok': True, 'message': ''}
     except subprocess.TimeoutExpired:
         return {'remote': remote, 'ok': False, 'message': '推送超时'}
     except ValueError as exc:
         return {'remote': remote, 'ok': False, 'message': str(exc)[:600]}
 
 
+def change_remote_branch(op, repo, data):
+    name = data.get('name')
+    entry = next((b for b in remote_branches(repo) if b['name'] == name), None)
+    if entry is None or entry['hash'] != data.get('hash'):
+        raise ValueError('远端分支已变化，请重新检查更新后再操作')
+    # Resolve the remote separately from the branch, which may contain slashes.
+    remote = next((r for r in sorted(git(repo, 'remote').splitlines(), key=len, reverse=True)
+                   if name.startswith(r + '/')), None)
+    if remote is None:
+        raise ValueError('远端不存在，请刷新')
+    branch = name[len(remote) + 1:]
+    old_ref = 'refs/heads/' + branch
+    new_ref = None
+    if op == 'rename_remote_branch':
+        new_name = data.get('newName')
+        if not isinstance(new_name, str) or not new_name or new_name.startswith('-') or new_name == 'HEAD':
+            raise ValueError('请输入有效的远端分支名称')
+        new_ref = 'refs/heads/' + new_name
+        git(repo, 'check-ref-format', new_ref)
+        if new_ref == old_ref:
+            return snapshot(repo)
+
+    # Check the actual server refs, then use explicit leases to reject changes
+    # made by another client after the user opened the management menu.
+    refs = [old_ref] + ([new_ref] if new_ref else [])
+    current = {}
+    for line in git(repo, 'ls-remote', '--heads', '--', remote, *refs, limit=120).splitlines():
+        commit, ref = line.split('\t', 1)
+        current[ref] = commit
+    if current.get(old_ref) != entry['hash']:
+        raise ValueError('远端提交已变化或分支已删除，请重新检查更新后再操作')
+    if new_ref and new_ref in current:
+        raise ValueError('远端已存在同名分支，请使用其他名称')
+
+    lease = '--force-with-lease=' + old_ref + ':' + entry['hash']
+    try:
+        if new_ref:
+            # Create the new name and delete the old name atomically at the server.
+            # The empty lease forbids overwriting an existing destination branch.
+            git(repo, 'push', '--atomic', lease, '--force-with-lease=' + new_ref + ':',
+                '--', remote, entry['hash'] + ':' + new_ref, ':' + old_ref, limit=120)
+        else:
+            git(repo, 'push', lease, '--', remote, ':' + old_ref, limit=120)
+    except ValueError as exc:
+        raise ValueError('远端分支操作失败：' + str(exc)) from None
+
+    # Update all local branches tracking this exact remote and old branch.
+    # Re-read the configuration after the network operation to avoid undoing
+    # unrelated tracking changes made while the push was in progress.
+    with repo_lock(repo):
+        for local in branch_list(repo):
+            local_name = local['name']
+            prefix = 'branch.' + local_name
+            configured_remote = git(repo, 'config', '--get', prefix + '.remote', ok=(0, 1)).strip()
+            configured_ref = git(repo, 'config', '--get', prefix + '.merge', ok=(0, 1)).strip()
+            if configured_remote != remote or configured_ref != old_ref:
+                continue
+            if new_ref:
+                git(repo, 'config', '--replace-all', prefix + '.merge', new_ref)
+            else:
+                git(repo, 'branch', '--unset-upstream', '--', local_name)
+        return snapshot(repo)
+
+
 def network_action(op, repo, data):
+    if op in ('rename_remote_branch', 'delete_remote_branch'):
+        return change_remote_branch(op, repo, data)
     if op == 'fetch':
         git(repo, 'fetch', '--', check_remote(repo, data.get('remote')), limit=120)
         return snapshot(repo)
@@ -1862,7 +1954,10 @@ def network_action(op, repo, data):
         head = git(repo, 'rev-parse', 'HEAD').strip()
         if not branch or branch != data.get('branch') or head != data.get('head'):
             raise ValueError('当前分支或提交已变化，请刷新后重新确认强推')
-        git(repo, 'push', '--force', '--', remote, f'{head}:refs/heads/{branch}', limit=120)
+        target_ref = push_target_ref(repo, branch)
+        if 'targetBranch' in data and data['targetBranch'] != target_ref.removeprefix('refs/heads/'):
+            raise ValueError('远端目标分支已变化，请重新确认强推')
+        git(repo, 'push', '--force', '--', remote, f'{head}:{target_ref}', limit=120)
         return snapshot(repo)
     if op in ('push', 'push_all'):
         branch = git(repo, 'branch', '--show-current').strip()
@@ -1878,9 +1973,10 @@ def network_action(op, repo, data):
         # tracking one remote: origin when it is among the targets, else the first one.
         track = '' if repo_summary(repo)['upstream'] else (
             'origin' if 'origin' in remotes else remotes[0])
+        target_ref = push_target_ref(repo, branch)
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(
-                lambda r: push_one(repo, r, branch, set_upstream=r == track), remotes))
+                lambda r: push_one(repo, r, branch, set_upstream=r == track, target_ref=target_ref), remotes))
         result = snapshot(repo)
         result['pushed'] = results
         return result
@@ -2043,9 +2139,49 @@ def local_action(op, repo, data):
             git(repo, 'reset', '--hard', commit, limit=60)
             return snapshot(repo)
         if op == 'rollback':
-            if not git(repo, 'branch', '--show-current').strip():
+            branch = git(repo, 'branch', '--show-current').strip()
+            if not branch:
                 raise ValueError('正在查看旧版本（没有检出分支），请先回到分支再回滚')
+            if ('branch' in data and branch != data['branch']
+                    or 'head' in data and git(repo, 'rev-parse', 'HEAD').strip() != data['head']):
+                raise ValueError('分支或当前提交已变化，请刷新后重新确认回滚')
             return rollback(repo, data.get('commit'))
+        if op == 'create_branch':
+            name = data.get('name')
+            if not isinstance(name, str) or not name or name.startswith('-') or name == 'HEAD':
+                raise ValueError('请输入有效的分支名称')
+            git(repo, 'check-ref-format', 'refs/heads/' + name)
+            if not has_head(repo):
+                raise ValueError('仓库还没有任何提交，请先完成首次提交')
+            head = git(repo, 'rev-parse', 'HEAD').strip()
+            branch = git(repo, 'branch', '--show-current').strip()
+            if head != data.get('head') or branch != data.get('branch'):
+                raise ValueError('当前分支或提交已变化，请刷新后重新创建')
+            if data.get('checkout') is True:
+                git(repo, 'switch', '--no-overwrite-ignore', '--no-track', '-c', name, head, limit=60)
+            else:
+                git(repo, 'branch', '--no-track', '--', name, head)
+            return snapshot(repo)
+        if op in ('rename_branch', 'delete_branch'):
+            branch = find_branch(repo, data.get('name'))
+            if branch['elsewhere']:
+                raise ValueError('该分支已在另一个工作树中检出')
+            if op == 'rename_branch':
+                name = data.get('newName')
+                if not isinstance(name, str) or not name or name.startswith('-') or name.startswith('@{'):
+                    raise ValueError('请输入有效的分支名称')
+                git(repo, 'check-ref-format', 'refs/heads/' + name)
+                if name != branch['name']:
+                    git(repo, 'branch', '-m', '--', branch['name'], name)
+            else:
+                if branch['current']:
+                    raise ValueError('当前分支正在使用，请先切换到其他分支')
+                git(repo, 'branch', '-d', '--', branch['name'])
+            return snapshot(repo)
+        if op == 'remove_remote':
+            name = check_remote(repo, data.get('name'))
+            git(repo, 'remote', 'remove', '--', name)
+            return snapshot(repo)
         if op == 'set_remote':
             return set_remote(repo, data)
         if op == 'set_identity':

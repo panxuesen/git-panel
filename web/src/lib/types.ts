@@ -6,7 +6,7 @@ export interface Branch {
   name: string; upstream: string; upstreamRef: string; remote: string; track: string
   current: boolean; elsewhere: string; date: string
 }
-export interface RemoteBranch { name: string; date: string; author: string }
+export interface RemoteBranch { name: string; date: string; author: string; hash: string }
 export interface Commit { hash: string; parents: string[]; short: string; refs: string; title: string; author: string; date: string }
 export interface Identity {
   name: string; nameScope: string; nameDefault: string
@@ -18,6 +18,7 @@ export interface Summary {
 }
 export interface Snapshot extends Summary {
   workspaceVersion: string
+  pushBranch: string
   status: string
   files: FileEntry[]
   truncated: boolean
@@ -67,4 +68,4 @@ export interface DiffView {
   blame?: BlameCtx
   conflict?: ConflictView
 }
-export interface Pushed { remote: string; ok: boolean; message: string }
+export interface Pushed { remote: string; branch?: string; ok: boolean; message: string }

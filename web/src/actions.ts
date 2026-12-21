@@ -5,8 +5,8 @@ import { closeDropdown, ddIsOpen, setDropdownStatus } from './ui/dropdown'
 import { hideTip } from './ui/tip'
 import { baseName, hasUnstaged, isConflict, shortDate, trackBadges } from './lib/format'
 import { prefs } from './lib/storage'
-import type { DdItem } from './ui/dropdown'
-import type { CommitDetail, ConflictView, FileContent, Pushed, Repo, Snapshot, TreeEntry } from './lib/types'
+import type { DdButton, DdItem } from './ui/dropdown'
+import type { CommitDetail, ConflictView, FileContent, Pushed, RemoteBranch, Repo, Snapshot, TreeEntry } from './lib/types'
 
 /* ---------- selected repository ---------- */
 export function render(s: Snapshot) {
@@ -198,12 +198,99 @@ export function branchItems(s: Snapshot): DdItem[] {
   const localNames = new Set(s.branches.map(b => b.name))
   for (const r of s.remoteBranches) {
     const local = r.name.split('/').slice(1).join('/')
-    if (localNames.has(local)) continue
-    items.push({ value: 'remote:' + r.name, label: r.name, group: '远端分支（选中后检出为本地跟踪分支）',
-      sub: [r.author, shortDate(r.date)].filter(Boolean).join(' · ') })
+    const exists = localNames.has(local)
+    items.push({ value: 'remote:' + r.name, label: r.name, group: '远端分支',
+      sub: [exists ? '已有同名本地分支' : '', r.author, shortDate(r.date)].filter(Boolean).join(' · '),
+      disabled: exists, title: exists ? '已有同名本地分支，仍可编辑或删除此远端分支' : '检出为本地跟踪分支' })
   }
   return items
 }
+
+export function branchActions(s: Snapshot | null, item: DdItem): DdButton[] {
+  if (!s) return []
+  const unavailable = app.busy || app.repoTasks.has(s.path)
+  if (item.value.startsWith('remote:')) {
+    const branch = s.remoteBranches.find(r => 'remote:' + r.name === item.value)
+    if (!branch) return []
+    const busy = unavailable || [...app.tasks.values()].includes(s.path)
+    return [
+      { label: '编辑', title: '重命名远端分支 ' + branch.name, disabled: busy,
+        onClick: () => editRemoteBranch(s, branch) },
+      { label: '删除', cls: 'g-reset', title: '删除远端服务器上的分支 ' + branch.name,
+        disabled: busy, onClick: () => deleteRemoteBranch(s, branch) },
+    ]
+  }
+  const b = s.branches.find(branch => branch.name === item.value)
+  if (!b) return []
+  const branchUnavailable = unavailable || !!b.elsewhere
+  return [
+    { label: '编辑', disabled: branchUnavailable, title: '重命名本地分支 ' + b.name, onClick: () => editBranch(s, b.name) },
+    { label: '删除', cls: 'g-reset', disabled: branchUnavailable || b.current,
+      title: b.current ? '请先切换到其他分支' : '删除本地分支 ' + b.name,
+      onClick: () => deleteBranch(s, b.name) },
+  ]
+}
+
+export function addBranchButton(s: Snapshot): DdButton {
+  return {
+    label: '添加本地分支',
+    disabled: app.busy || app.repoTasks.has(s.path) || !s.head,
+    title: s.head ? '从当前提交创建本地分支' : '请先完成首次提交',
+    onClick: () => createBranch(s),
+  }
+}
+
+const createBranch = run(async (s: Snapshot) => {
+  const values = await ask('添加 ' + baseName(s.path) + ' 的本地分支'
+    + '\n基于当前提交 ' + (s.branch || 'HEAD') + ' · ' + s.head.slice(0, 7) + ' 创建分支。',
+    '创建', [
+      { label: '分支名称', placeholder: '例如 feature/new-feature' },
+      { label: '创建后切换到新分支', value: 'false', checkbox: true },
+    ])
+  if (!values) return
+  const checkout = values[1] === 'true'
+  const result = await call('create_branch', {
+    repo: s.path, name: values[0], branch: s.branch, head: s.head, checkout,
+  })
+  if (checkout && app.repo === s.path) clearDiff()
+  updateRepo(result)
+  notice('已创建本地分支 ' + values[0] + (checkout ? '，并切换到该分支' : ''), true)
+})
+
+const editBranch = run(async (s: Snapshot, name: string) => {
+  const values = await ask('编辑 ' + baseName(s.path) + ' 的本地分支', '保存', [{ label: '分支名称', value: name }])
+  if (!values || values[0] === name) return
+  const result = await call('rename_branch', { repo: s.path, name, newName: values[0] })
+  updateRepo(result)
+  notice('已将分支 ' + name + ' 重命名为 ' + values[0], true)
+})
+
+const deleteBranch = run(async (s: Snapshot, name: string) => {
+  if (!await ask('删除 ' + baseName(s.path) + ' 的本地分支？\n' + name
+    + '\n将执行 git branch -d，仅删除已合并的本地分支。', '确认删除')) return
+  updateRepo(await call('delete_branch', { repo: s.path, name }))
+  notice('已删除本地分支 ' + name, true)
+})
+
+const editRemoteBranch = run(async (s: Snapshot, branch: RemoteBranch) => {
+  const remote = [...s.remotes].sort((a, b) => b.length - a.length).find(r => branch.name.startsWith(r + '/'))
+  if (!remote) throw new Error('远端不存在，请刷新')
+  const name = branch.name.slice(remote.length + 1)
+  const values = await ask('编辑远端分支 ' + branch.name
+    + '\n将在远端原子地创建新名称并删除旧名称，同时更新关联的本地跟踪设置。默认或受保护分支的删除权限由远端服务器控制。',
+    '确认改名', [{ label: '新的分支名称', value: name }])
+  if (!values || values[0] === name) return
+  updateRepo(await call('rename_remote_branch', { repo: s.path, name: branch.name, hash: branch.hash, newName: values[0] }))
+  notice('远端分支已重命名为 ' + remote + '/' + values[0], true)
+})
+
+const deleteRemoteBranch = run(async (s: Snapshot, branch: RemoteBranch) => {
+  if (!await ask('删除远端分支 ' + branch.name + '？\n'
+    + '将删除服务器上的此分支，并取消本机关联分支的跟踪设置。其他本地分支仍然保留。远端独有的提交可能丢失。',
+    '确认删除')) return
+  updateRepo(await call('delete_remote_branch', { repo: s.path, name: branch.name, hash: branch.hash }))
+  notice('已删除远端分支 ' + branch.name, true)
+})
 
 // 拉取自 merges a *different* branch (local or remote) into the current branch. The current
 // branch and its own copies on any remote are left out: bringing those in is what 拉取 does.
@@ -273,8 +360,16 @@ export const viewCommit = (c: { hash: string; short: string; title: string }) =>
 // 回滚: the work tree takes the files of this commit; HEAD stays, so the difference shows
 // up as changes and committing it adds a new commit on top.
 export const rollback = (c: { hash: string; short: string; title: string }) => run(async () => {
-  if (app.state?.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再回滚')
-  const result = await call('rollback', { commit: c.hash })
+  const s = app.state
+  if (!s?.branch) throw new Error('请先回到分支再回滚')
+  if (s.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再回滚')
+  if (!await ask(
+    `将 ${repoName()} 的 ${s.branch} 分支回滚到此版本？\n${c.short} · ${c.title}\n`
+    + `将执行 git restore --source ${c.short} --worktree -- .，把工作区恢复到该版本，产生待提交的更改，保留当前分支提交历史。`,
+    '确认回滚',
+  )) return
+  if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新选择提交')
+  const result = await call('rollback', { repo: s.path, commit: c.hash, branch: s.branch, head: s.head })
   clearDiff(); render(result)
   const done = result.rolledBack
   notice(done.files ? '已回滚到 ' + done.commit + '，产生 ' + done.files + ' 个文件的更改，确认后提交即可'
@@ -286,7 +381,7 @@ export const resetHard = (c: { hash: string; short: string; title: string }) => 
   if (!s?.branch) throw new Error('请先回到分支再重置')
   if (!await ask(
     `重置 ${repoName()} 的 ${s.branch} 分支到此版本？\n${c.short} · ${c.title}\n`
-    + '将执行 git reset --hard，移动当前分支指针，丢弃已暂存及未暂存的跟踪文件改动。阻碍目标文件恢复的未跟踪文件也可能被删除。重置后，目标版本之后的部分提交记录可能从当前分支历史中丢失。此操作仅影响本地仓库。',
+    + `将执行 git reset --hard ${c.short}，移动当前分支指针，丢弃已暂存及未暂存的跟踪文件改动。阻碍目标文件恢复的未跟踪文件也可能被删除。重置后，目标版本之后的部分提交记录可能从当前分支历史中丢失。此操作仅影响本地仓库。`,
     '确认重置',
   )) return
   if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新选择提交')
@@ -373,7 +468,7 @@ export function background(id: string, fn: () => Promise<TaskResult>) {
 }
 
 export function pushMessage(pushed: Pushed[]) {
-  const ok = pushed.filter(p => p.ok).map(p => p.remote)
+  const ok = pushed.filter(p => p.ok).map(p => p.branch ? p.remote + '/' + p.branch : p.remote)
   const failed = pushed.filter(p => !p.ok)
   const lines: string[] = []
   if (ok.length) lines.push('已推送到 ' + ok.join('、'))
@@ -404,15 +499,16 @@ export const pushOne = background('push-one', async () => {
 export const forcePush = background('force-push', async () => {
   const s = app.state!
   const remote = app.remote
+  const targetBranch = s.pushBranch || s.branch
   if (!s.branch || !s.head || !s.remotes.includes(remote)) throw new Error('请先选择分支和远端')
   if (!await ask(
-    `强推 ${baseName(s.path)} 的 ${s.branch} 分支？\n目标：${remote}/${s.branch}\n`
-    + '将执行 git push --force，覆盖远端同名分支的提交历史，远端独有的提交可能丢失。',
+    `强推 ${baseName(s.path)} 的 ${s.branch} 分支？\n目标：${remote}/${targetBranch}\n`
+    + `将执行 git push --force ${remote} ${s.branch}:${targetBranch}，覆盖远端目标分支的提交历史，远端独有的提交可能丢失。`,
     '确认强推',
   )) return {}
   if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新确认强推')
-  const result = await call('force_push', { repo: s.path, remote, branch: s.branch, head: s.head })
-  return { result, message: `已强推到 ${remote}/${s.branch}` }
+  const result = await call('force_push', { repo: s.path, remote, branch: s.branch, head: s.head, targetBranch })
+  return { result, message: `已强推到 ${remote}/${targetBranch}` }
 })
 
 // 全自动推送: stage everything, commit with the typed message or an AI draft, then push the
@@ -466,7 +562,7 @@ export const REPO_ACTIONS: RepoAction[] = [
   { key: 'sync', label: '拉取', op: 'repo_sync', batch: true,
     title: '拉取：检查当前分支跟踪的远端有没有更新，并把当前分支快进到远端（只快进，分叉或会覆盖未提交改动时拒绝）' },
   { key: 'push', label: '全自动推送', batchLabel: '全部推送', op: 'repo_push', batch: true,
-    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送当前分支到它跟踪的远端（没有就推到 origin）。AI 生成会通过已配置的 AI API 发送暂存区差异' },
+    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送到当前分支配置的跟踪远端和目标分支（未配置时使用 origin 和本地分支名）。AI 生成会通过已配置的 AI API 发送暂存区差异' },
   { key: 'bump', label: '升级版本号', op: 'bump_version',
     title: '升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）' },
 ]
@@ -482,7 +578,7 @@ function repoActionMessage(key: string, r: any): { message: string; warn?: boole
     const p = r.pushed[0]
     const head = r.committed ? `${name}：已提交「${r.committed.message}」（${r.committed.files} 个文件）` : `${name}：没有新改动`
     if (!p) return { message: head + '，也没有要推送的提交' }
-    return p.ok ? { message: head + `，已推送到 ${p.remote}` } : { message: head + `，推送到 ${p.remote} 失败：${p.message}`, warn: true }
+    return p.ok ? { message: head + `，已推送到 ${p.remote}/${p.branch || r.pushBranch || r.branch}` } : { message: head + `，推送到 ${p.remote} 失败：${p.message}`, warn: true }
   }
   const b = r.bumped
   const list = b.checked.map((c: any) => c.branch + ' ' + c.version).join('、')
@@ -607,12 +703,24 @@ export const editRemote = (name?: string) => run(async () => {
   closeDropdown()
   const fields = [{ label: '远端仓库地址', value: name ? s.remoteUrls[name] || '' : '',
     placeholder: 'https://github.com/用户名/仓库.git 或 git@github.com:用户名/仓库.git' }]
-  if (!name) fields.unshift({ label: '远端名称', value: s.remotes.includes('origin') ? '' : 'origin', placeholder: 'origin' })
-  const values = await ask(name ? '修改远端 ' + name + ' 的地址' : '添加远端仓库', '保存', fields)
+  fields.unshift({ label: '远端名称', value: name || (s.remotes.includes('origin') ? '' : 'origin'), placeholder: 'origin' })
+  const values = await ask(name ? '编辑远端 ' + name : '添加远端仓库', '保存', fields)
   if (!values) return
-  const [remote, url] = name ? [name, values[0]] : values
-  const result = await call('set_remote', { name: remote, url })
+  const [remote, url] = values
+  if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新操作')
+  const result = await call('set_remote', { repo: s.path, name: remote, url, oldName: name })
   render(result)
   app.remote = result.remoteSet.name
   notice((result.remoteSet.mode === 'added' ? '已添加远端 ' : '已更新远端 ') + result.remoteSet.name + ' → ' + result.remoteSet.url, true)
 })()
+
+
+export const deleteRemote = run(async (name: string) => {
+  const s = app.state
+  if (!s || !s.remotes.includes(name)) return
+  if (!await ask('删除远端 ' + name + '？\n' + (s.remoteUrls[name] || '')
+    + '\n将执行 git remote remove，移除本地远端配置和对应的远端跟踪记录。服务器上的仓库和分支仍然存在。', '确认删除')) return
+  if (app.repo !== s.path) throw new Error('当前仓库已变化，请重新操作')
+  render(await call('remove_remote', { repo: s.path, name }))
+  notice('已删除远端 ' + name, true)
+})

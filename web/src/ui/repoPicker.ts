@@ -4,7 +4,7 @@
    the chosen branch out; 拉取自 merges it into the repository's current branch. The commit
    panel's 拉取自 button opens the same picker for the selected repository. */
 import { reactive } from 'vue'
-import { branchItems, mergeItems, repoPickerAction, updateRepo } from '../actions'
+import { addBranchButton, branchActions, branchItems, mergeItems, repoPickerAction, updateRepo } from '../actions'
 import { app, call } from '../store'
 import type { Repo, Snapshot } from '../lib/types'
 import { closeDropdown, dd, ddIsOpen, openDropdown, setDropdownStatus, type DdConfig } from './dropdown'
@@ -34,10 +34,12 @@ const config: DdConfig = {
   footer: () => {
     const s = picker.snap
     if (!s) return ['正在读取…']
-    const parts = ['本地 ' + s.branches.length + ' · 远端 ' + s.remoteBranches.length]
+    const parts: ReturnType<NonNullable<DdConfig['footer']>> = ['本地 ' + s.branches.length + ' · 远端 ' + s.remoteBranches.length]
+    if (picker.mode === 'switch') parts.push(addBranchButton(s))
     if (picker.mode === 'pull' && s.branch) parts.push('合并到 ' + s.branch)
     return parts
   },
+  rowActions: item => picker.mode === 'switch' ? branchActions(picker.snap, item) : [],
   onSelect: item => { if (picker.snap) repoPickerAction(picker.snap, picker.mode, item) },
 }
 

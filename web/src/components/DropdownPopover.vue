@@ -137,11 +137,9 @@ onBeforeUnmount(() => {
             <span v-if="item.sub" class="dd-sub">{{ item.sub }}</span>
           </span>
           <span v-for="b in item.badges || []" :key="b.text" class="dd-badge" :class="{ warn: b.warn }">{{ b.text }}</span>
-          <template v-if="cfg?.rowAction">
-            <template v-for="act in [cfg.rowAction(item)]" :key="'act'">
-              <button v-if="act" class="mini dd-row-act" :class="act.cls" :title="act.title" :disabled="act.disabled"
-                      @click.stop="act.onClick()">{{ act.label }}</button>
-            </template>
+          <template v-for="act in (cfg?.rowActions?.(item) ?? [cfg?.rowAction?.(item)])" :key="act?.label">
+            <button v-if="act" class="mini dd-row-act" :class="act.cls" :title="act.title" :disabled="act.disabled"
+                    @click.stop="act.onClick()" @keydown.enter.stop>{{ act.label }}</button>
           </template>
         </div>
       </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TreeEntry } from '../lib/types'
+import FileIcon from './FileIcon.vue'
 
 const props = defineProps<{
   repo: string
@@ -27,7 +28,7 @@ const emit = defineEmits<{
               :title="entry.path"
               @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)">
         <span class="tree-caret" aria-hidden="true">{{ entry.kind === 'dir' ? (open.has(entry.path) ? '▾' : '▸') : '' }}</span>
-        <span class="tree-icon" aria-hidden="true">{{ entry.kind === 'dir' ? '▰' : '·' }}</span>
+        <FileIcon :name="entry.name" :kind="entry.kind" :open="entry.kind === 'dir' && open.has(entry.path)" />
         <span class="tree-name">{{ entry.name }}</span>
         <span v-if="loading.has(entry.path)" class="tree-loading">读取中…</span>
       </button>

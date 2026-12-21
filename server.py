@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import shutil
+import platform
 import sqlite3
 from contextlib import closing
 import subprocess
@@ -25,6 +26,18 @@ MAX_FILES = 3000
 MAX_PATCH = 1_500_000
 MAX_UNTRACKED = 2_000_000
 HISTORY = 120
+IS_WINDOWS = os.name == 'nt'
+PROCESS_OPTIONS = {'creationflags': subprocess.CREATE_NO_WINDOW} if IS_WINDOWS else {}
+
+
+def is_within(path, parent):
+    """Cross-platform containment check (including case-insensitive Windows paths)."""
+    try:
+        return os.path.commonpath((str(Path(path).resolve()), str(Path(parent).resolve()))) == str(Path(parent).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 GITHUB = re.compile(r'^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)'
                     r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$')
 
@@ -36,6 +49,7 @@ def git(repo, *args, limit=35, ok=(0,)):
         # GIT_OPTIONAL_LOCKS=0 stops read-only commands such as `git status` from taking
         # index.lock, so they never collide with a concurrent stage or commit.
         env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+        **PROCESS_OPTIONS,
     )
     if p.returncode not in ok:
         raise ValueError((p.stderr or p.stdout).strip()[:2500] or 'Git 命令失败')
@@ -93,7 +107,7 @@ def codex_thread_project(thread, state, projects):
             folder = common.parent.resolve()
     except (ValueError, OSError, subprocess.SubprocessError):
         common = None
-    matches = [project for project in projects if folder.is_relative_to(project['project'])]
+    matches = [project for project in projects if is_within(folder, project['project'])]
     if matches:
         return max(matches, key=lambda project: len(Path(project['project']).parts))
     if common is not None and common.name == '.git' and folder not in (Path('/'), Path.home()):
@@ -127,6 +141,8 @@ def codex_owner_route(pid):
 
 def active_codex_project():
     context = {'project': None, 'source': 'Codex'}
+    if IS_WINDOWS:
+        return {**context, 'reason': 'unavailable'}
     try:
         pid = subprocess.check_output([str(ROOT / 'claude-session'), '--codex-pid'],
                                       text=True, timeout=3).strip()
@@ -157,6 +173,8 @@ last_foreground_agent = None
 
 def foreground_agent():
     global last_foreground_agent
+    if IS_WINDOWS:
+        return last_foreground_agent
     with FOREGROUND_LOCK:
         try:
             agent = subprocess.check_output([str(ROOT / 'claude-session'), '--foreground-agent'],
@@ -171,10 +189,11 @@ def foreground_agent():
 
 def active_claude_project():
     context = {'project': None, 'source': 'Claude'}
-    if not (ROOT / 'claude-session').is_file():
+    helper = ROOT / ('claude-session.exe' if IS_WINDOWS else 'claude-session')
+    if not helper.is_file():
         return {**context, 'reason': 'helper-missing'}
     try:
-        session = subprocess.check_output([str(ROOT / 'claude-session')], text=True, timeout=7).strip()
+        session = subprocess.check_output([str(helper)], text=True, timeout=7, **PROCESS_OPTIONS).strip()
     except (OSError, subprocess.SubprocessError):
         return {**context, 'reason': 'unavailable'}
     base = Path.home() / 'Library' / 'Application Support'
@@ -361,9 +380,30 @@ def remote_branch_names(repo):
     return {b['name'] for b in remote_branches(repo)}
 
 
+def workspace_version(repo, files=None):
+    """Token that changes for repeated edits, adds and deletes in the work tree."""
+    files = status_files(repo) if files is None else files
+    digest = hashlib.sha1()
+    try:
+        digest.update(git(repo, 'rev-parse', '--verify', 'HEAD', ok=(0, 128)).encode())
+    except ValueError:
+        pass
+    root = Path(repo)
+    for item in files:
+        digest.update((item['code'] + '\0' + item['path'] + '\0' + item['old']).encode('utf-8', 'surrogatepass'))
+        full = root / item['path']
+        try:
+            stat = full.stat()
+            digest.update(f'{stat.st_mtime_ns}:{stat.st_size}'.encode())
+        except OSError:
+            digest.update(b'missing')
+    return digest.hexdigest()
+
+
 def snapshot(repo, *, include_index=True):
     files = status_files(repo)
     return {
+        'workspaceVersion': workspace_version(repo, files),
         **repo_summary(repo, files),
         'status': git(repo, 'status', '--short', '--branch').splitlines()[0],
         'files': files[:MAX_FILES],
@@ -405,7 +445,7 @@ def patch(repo, cmd, revs=(), paths=()):
 def untracked_patch(repo, path):
     base = Path(repo).resolve()
     full = (base / path).resolve()
-    if not full.is_relative_to(base) or not full.is_file():
+    if not is_within(full, base) or not full.is_file():
         raise ValueError('无法读取该文件')
     if full.stat().st_size > MAX_UNTRACKED:
         return {'patch': '', 'partial': False, 'binary': False, 'tooLarge': True}
@@ -428,7 +468,7 @@ def repo_child(repo, value, *, allow_root=False):
             raise ValueError('无效的路径')
     base = Path(repo).resolve()
     full = (base / rel).resolve()
-    if not full.is_relative_to(base) or full == base and not allow_root:
+    if not is_within(full, base) or full == base and not allow_root:
         raise ValueError('无效的路径')
     return full
 
@@ -740,6 +780,19 @@ def action(data):
         if data.get('all'):
             context = {'project': None, 'all': True, 'source': context.get('source')}
         return repo_listing(context)
+    if op == 'watch_status':
+        repo = data.get('repo')
+        if repo not in REPOS:
+            raise ValueError('请先从仓库列表选择项目')
+        previous = data.get('previous')
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            files = status_files(repo)
+            current = workspace_version(repo, files)
+            if current != previous:
+                return snapshot(repo)
+            time.sleep(0.35)
+        return None
     if op == 'watch_project':
         previous = data.get('previous')
         all_repos = data.get('all')
@@ -761,7 +814,7 @@ def action(data):
         raise ValueError('请先从仓库列表选择项目')
     if op in WRITES and data.get('project'):
         project = follow().get('project')
-        if project != data['project'] or not Path(repo).is_relative_to(project):
+        if project != data['project'] or not is_within(repo, project):
             raise ValueError('当前项目已切换，请刷新后重新操作')
     # Network operations (fetch / push) run without any lock, so a slow remote never
     # blocks status, diffs or staging. Only steps that change the index, work tree or
@@ -1203,7 +1256,7 @@ def conflict_target(repo, path):
     if not isinstance(path, str) or path not in files or files[path]['code'] not in CONFLICTS:
         raise ValueError('这个文件已经不是冲突状态，请刷新')
     full = Path(repo, path)
-    if full.is_symlink() or not full.parent.resolve().is_relative_to(Path(repo).resolve()):
+    if full.is_symlink() or not is_within(full.parent, repo):
         raise ValueError('这个冲突文件是符号链接或在仓库外，请在编辑器里处理')
     return files[path]['code'], full
 
@@ -1768,27 +1821,40 @@ def rollback(repo, value):
     return result
 
 
-def move_to_trash(repo, paths):
-    """Move untracked files into ~/.Trash, keeping the name and adding a time suffix on clashes."""
+def recycle_file(path):
+    """Move one file to the OS recycle bin without permanently deleting it."""
+    if IS_WINDOWS:
+        escaped = str(path).replace("'", "''")
+        script = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+                  f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{escaped}', "
+                  "'OnlyErrorDialogs', 'SendToRecycleBin')")
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, text=True, timeout=30, **PROCESS_OPTIONS)
+        if result.returncode:
+            raise ValueError((result.stderr or result.stdout).strip() or '无法移到回收站')
+        return
     trash = Path.home() / '.Trash'
     if not trash.is_dir():
         raise ValueError('找不到废纸篓（~/.Trash），未跟踪文件没有放弃')
+    stamp = time.strftime('%H.%M.%S')
+    dest, n = trash / path.name, 1
+    while dest.exists() or dest.is_symlink():
+        dest = trash / f'{path.stem} {stamp}{" " + str(n) if n > 1 else ""}{path.suffix}'
+        n += 1
+    shutil.move(str(path), str(dest))
+
+
+def move_to_trash(repo, paths):
+    """Move untracked files into the platform recycle bin."""
     root = Path(repo).resolve()
     sources = []
-    for p in paths:
-        src = Path(repo, p)
-        # Refuse anything that resolves outside the repository (e.g. through a symlinked folder).
-        if not src.parent.resolve().is_relative_to(root) or not (src.is_file() or src.is_symlink()):
-            raise ValueError('无法放弃这个文件：' + p)
+    for value in paths:
+        src = Path(repo, value)
+        if not is_within(src.parent, root) or not (src.is_file() or src.is_symlink()):
+            raise ValueError('无法放弃这个文件：' + value)
         sources.append(src)
-    stamp = time.strftime('%H.%M.%S')
     for src in sources:
-        dest = trash / src.name
-        n = 1
-        while dest.exists() or dest.is_symlink():
-            dest = trash / f'{src.stem} {stamp}{" " + str(n) if n > 1 else ""}{src.suffix}'
-            n += 1
-        shutil.move(str(src), str(dest))
+        recycle_file(src)
 
 
 def stash_count(repo):
@@ -2017,7 +2083,7 @@ if __name__ == '__main__':
                         help='关闭热更新（不监视页面构建产物 / server.py 的改动）')
     args = parser.parse_args()
     PORT = args.port
-    ROOTS = args.root or [Path.home() / 'Desktop' / p for p in ('my-projects', 'projects')]
+    ROOTS = args.root or ([Path.home() / 'Desktop' / p for p in ('my-projects', 'projects')] + ([Path.home() / 'Documents' / 'projects'] if IS_WINDOWS else []))
     if not args.no_claude_hook:
         try:
             print('git-panel:', install_launch_hook(), file=sys.stderr, flush=True)

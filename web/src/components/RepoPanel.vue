@@ -74,6 +74,13 @@ async function viewFile(repo: string, path: string) {
     await openRepoFile(repo, path)
   } catch (e) { app.notice = { text: (e as Error).message, ok: false } }
 }
+async function refreshOpenTrees(event: Event) {
+  const repo = (event as CustomEvent<{ repo: string }>).detail.repo
+  const tree = trees.get(repo)
+  if (!tree) return
+  const paths = [...tree.open].filter(path => tree.loaded.has(path))
+  await Promise.all(paths.map(path => loadDir(repo, path)))
+}
 
 /* ---------- row actions ---------- */
 // 推送 and 升级版本号 change things, so they take a second click within 6 seconds.
@@ -153,8 +160,16 @@ const observer = new ResizeObserver(entries => {
   if (!frame) frame = requestAnimationFrame(() => { frame = 0; fitRepoActions() })
 })
 const offDragEnd = onColDragEnd(() => { lastWidth = Math.round(list.value?.clientWidth || 0); fitRepoActions() })
-onMounted(() => { if (list.value) observer.observe(list.value); fitRepoActions() })
-onBeforeUnmount(() => { observer.disconnect(); offDragEnd() })
+onMounted(() => {
+  if (list.value) observer.observe(list.value)
+  addEventListener('git-panel:workspace-change', refreshOpenTrees)
+  fitRepoActions()
+})
+onBeforeUnmount(() => {
+  observer.disconnect()
+  removeEventListener('git-panel:workspace-change', refreshOpenTrees)
+  offDragEnd()
+})
 
 const moreFor = ref({ path: '', items: [] as { value: string; label: string; title: string }[] })
 const moreConfig: DdConfig = {

@@ -6,7 +6,7 @@
      typed, no two-click button armed. What is on screen (repository, scope, expanded commits,
      the open diff, scroll positions, the typed commit message) is saved to sessionStorage
      first and put back after the reload. */
-import { detail, load, loadConflict, refreshRepos } from './actions'
+import { clearDiff, detail, load, loadConflict, openRepoFile, refreshRepos, render } from './actions'
 import { sessionPrefs } from './lib/storage'
 import { app, call, notice, run } from './store'
 import { armed } from './ui/armed'
@@ -33,6 +33,45 @@ async function checkProject() {
   } catch (_) {
     // Keep the rendered project if a status check fails temporarily.
   } finally { tracking = false }
+}
+
+/* ---------- live repository status ---------- */
+let statusWatching = false
+async function watchStatus() {
+  const repo = app.repo
+  const version = app.state?.workspaceVersion
+  if (statusWatching || !repo || !version || app.busy || document.hidden) {
+    setTimeout(watchStatus, 350)
+    return
+  }
+  statusWatching = true
+  try {
+    const result = await call('watch_status', { repo, previous: version })
+    if (!result || app.busy || document.hidden || app.repo !== repo || app.state?.workspaceVersion !== version) return
+    const active = app.activeKey
+    const openFile = active.startsWith('file:' + repo + ':') ? active.slice(('file:' + repo + ':').length) : ''
+    const working = app.diff?.blame && app.diff.blame.repo === repo && app.diff.blame.source !== 'commit' ? app.diff.blame : null
+    render(result)
+    if (openFile) await openRepoFile(repo, openFile)
+    else if (working && result.files.some((file: any) => file.path === working.path)) {
+      const file = result.files.find((entry: any) => entry.path === working.path)
+      const staged = working.source === 'staged'
+      const patch = await call('diff', { path: working.path, staged })
+      app.activeKey = (staged ? 'staged:' : 'unstaged:') + working.path
+      app.diff = {
+        title: working.path,
+        sub: staged ? '已暂存的更改' : file.code === '??' ? '新文件（未跟踪）' : '工作区更改',
+        ...patch,
+        blame: { ...working },
+      }
+    } else if (active && !active.startsWith('commit:')) clearDiff()
+    window.dispatchEvent(new CustomEvent('git-panel:workspace-change', { detail: { repo } }))
+  } catch (_) {
+    // The server may be restarting or the repository may disappear temporarily.
+  } finally {
+    statusWatching = false
+    setTimeout(watchStatus, 100)
+  }
 }
 
 /* ---------- hot reload ---------- */
@@ -130,6 +169,7 @@ export async function startBackground() {
   hotCheck()
   setInterval(checkProject, 150)
   checkProject()
-  addEventListener('focus', checkProject)
-  document.addEventListener('visibilitychange', checkProject)
+  watchStatus()
+  addEventListener('focus', () => { checkProject(); watchStatus() })
+  document.addEventListener('visibilitychange', () => { checkProject(); watchStatus() })
 }

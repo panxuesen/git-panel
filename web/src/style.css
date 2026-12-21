@@ -86,8 +86,12 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:8px;p
 .tree-item:hover:not(:disabled){background:var(--hover);border:0}
 .tree-item.active{background:#214139;color:var(--accent)}
 .tree-caret{width:10px;flex:none;color:#788c89;font:10px system-ui}
-.tree-icon{width:10px;flex:none;color:#7f9b95;text-align:center}
-.tree-item[aria-expanded] .tree-icon{color:#d4b66f}
+.file-type-icon{width:17px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:3px;font:700 8px/1 var(--mono);color:#98aaa7}
+.file-type-icon svg{width:16px;height:14px;fill:#d4b66f}
+.file-type-ts{color:#5aa9e6}.file-type-js{color:#e5cd62}.file-type-vue{color:#65c99a}.file-type-html{color:#e9895b}.file-type-css{color:#8b8ee8}
+.file-type-json,.file-type-config{color:#d4b66f}.file-type-markdown,.file-type-readme{color:#75bdf2}.file-type-python{color:#7eb2d6}.file-type-go{color:#55c5d8}
+.file-type-rs{color:#d69263}.file-type-java,.file-type-kt,.file-type-kts{color:#e17f7f}.file-type-cs{color:#a98ad4}.file-type-image{color:#c58bd5}
+.file-type-terminal{color:#79c58a}.file-type-archive{color:#c8a66b}.file-type-dockerfile{color:#58a9e7}.file-type-gitignore,.file-type-gitattributes{color:#e98b65}
 .tree-name{white-space:nowrap}
 .tree-loading{margin-left:auto;padding-left:12px;color:var(--muted);font:10.5px system-ui}
 .tree-message{padding:4px 8px;color:var(--muted);font:11px system-ui;white-space:normal}

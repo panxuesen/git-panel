@@ -17,6 +17,7 @@ export interface Summary {
   ahead: number; behind: number; changes: number
 }
 export interface Snapshot extends Summary {
+  workspaceVersion: string
   status: string
   files: FileEntry[]
   truncated: boolean

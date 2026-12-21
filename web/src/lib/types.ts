@@ -40,7 +40,7 @@ export interface Snapshot extends Summary {
 export type Repo = Summary & Partial<Snapshot>
 export interface Scope {
   project: string | null; name?: string; source?: string; manual?: boolean
-  all?: boolean; reason?: string; id?: string; session?: string
+  all?: boolean; scanRoots?: string[]; reason?: string; id?: string; session?: string
 }
 export interface CommitFile { status: string; path: string; old: string; add: number | null; del: number | null }
 export interface CommitDetail {

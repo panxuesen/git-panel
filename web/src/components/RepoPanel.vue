@@ -22,7 +22,7 @@ const showInit = computed(() => !app.repos.length && !app.scope?.all && !!app.sc
 const scopeText = computed(() => {
   const s = app.scope
   if (!s) return ''
-  if (s.all) return '全部仓库'
+  if (s.all) return s.scanRoots?.length ? '全部仓库' : '尚未设置扫描范围，请点击「设置扫描范围」'
   if (s.source === '本机' && s.project) return '本机项目 · ' + s.name
   if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
   if (s.reason === 'no-foreground-agent') return '请激活 Claude 或 Codex 窗口'
@@ -90,7 +90,7 @@ function onRepoAction(r: Repo, a: RepoAction) {
 }
 
 /* ---------- batch actions for every listed repository ---------- */
-const scopeLabel = computed(() => (app.scope?.all ? '桌面上全部仓库' : '当前项目的全部仓库'))
+const scopeLabel = computed(() => (app.scope?.all ? '扫描范围内全部仓库' : '当前项目的全部仓库'))
 function batchLabel(a: RepoAction) {
   if (app.batch.key === a.key) return `${a.label} ${app.batch.done}/${app.batch.total}`
   return a.batchLabel || '全部' + a.label
@@ -202,7 +202,7 @@ function openMore(r: Repo, e: MouseEvent) {
                 :disabled="app.busy || !!app.batch.key || !app.repos.length" @click.stop="onBatch(a)">{{ batchLabel(a) }}</button>
       </span>
     </div>
-    <div id="project-scope" role="status" :title="app.scope?.project || ''">{{ scopeText }}</div>
+    <div id="project-scope" role="status" :title="app.scope?.scanRoots?.join('\n') || app.scope?.project || ''">{{ scopeText }}</div>
     <input id="filter" v-model="app.filter" type="search" aria-label="筛选仓库" placeholder="筛选仓库或分支" :disabled="app.busy">
     <div id="repo-list" ref="list" class="scroll">
       <div v-if="showInit" class="repo-init">

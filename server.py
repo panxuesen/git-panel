@@ -23,6 +23,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 SKIP = {'.git', 'node_modules', 'vendor', '.venv', 'dist', 'build'}
+SCAN_SKIP = {'.cache', '.npm', '.pnpm-store', '.cargo', '.rustup', '.gradle', '.m2',
+             '.local', '.Trash', '.codex', '.claude', '.vscode', '__pycache__'}
+HOME_SKIP = {'Library', 'AppData', 'Applications', 'Music', 'Movies', 'Pictures',
+             'OneDriveTemp', 'Local Settings', 'Application Data', 'NTUSER.DAT'}
+DISCOVERY_CACHE = {}
+DISCOVERY_LOCK = threading.Lock()
+DISCOVERY_TTL = 60
+
 LOCK = threading.Lock()
 REPOS = set()
 CONFLICTS = {'DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'}
@@ -251,16 +259,77 @@ def is_linked_worktree(folder):
     return gitdir.parent.name == 'worktrees'
 
 
-def discover(roots):
+def discover(roots, *, broad=False):
     found = set()
+    home = os.path.normcase(str(Path.home().resolve())) if broad else None
     for root in roots:
         for folder, dirs, files in os.walk(root, followlinks=False):
             if ('.git' in dirs or '.git' in files) and (Path(folder).resolve() == Path(root).resolve() or not is_linked_worktree(folder)):
                 found.add(str(Path(folder).resolve()))
-            dirs[:] = [d for d in dirs if d not in SKIP]
+            skipped = SKIP | SCAN_SKIP if broad else SKIP
+            if broad and os.path.normcase(folder) == home:
+                skipped = skipped | HOME_SKIP
+            dirs[:] = [d for d in dirs if d not in skipped]
     REPOS.update(found)
     return sorted(found, key=str.casefold)
 
+
+
+def scan_roots(values=None):
+    if values is None:
+        return list(dict.fromkeys(Path(p).expanduser().resolve() for p in ROOTS))
+    if not isinstance(values, list) or any(not isinstance(p, str) for p in values):
+        raise ValueError('扫描目录格式无效')
+    roots = []
+    for value in values:
+        path = Path(value).expanduser()
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError(f'扫描目录不存在或不是绝对路径：{value}')
+        roots.append(path.resolve())
+    return list(dict.fromkeys(roots))
+
+
+def scan_directories(value=None):
+    path = Path(value).expanduser() if isinstance(value, str) and value else Path.home()
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError('目录不存在或无法访问')
+    path = path.resolve()
+    try:
+        with os.scandir(path) as entries:
+            directories = []
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        directories.append({'name': entry.name, 'path': str(Path(entry.path).resolve())})
+                except OSError:
+                    continue
+    except OSError as exc:
+        raise ValueError(f'无法读取目录：{path}') from exc
+    locations = [Path.home(), Path.home() / 'Desktop', Path.home() / 'Documents']
+    if IS_WINDOWS:
+        locations.extend(Path(f'{letter}:/') for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+    else:
+        locations.extend([Path('/'), Path('/Volumes'), Path('/mnt'), Path('/media')])
+    return {
+        'path': str(path), 'parent': str(path.parent) if path.parent != path else None,
+        'directories': sorted(directories, key=lambda d: d['name'].casefold()),
+        'locations': [{'name': p.name or str(p), 'path': str(p)} for p in dict.fromkeys(locations) if p.is_dir()],
+    }
+
+
+def discover_all(roots, refresh=False):
+    if not roots:
+        return []
+    key = tuple(str(p) for p in roots)
+    with DISCOVERY_LOCK:
+        cached = DISCOVERY_CACHE.get(key)
+        if not refresh and cached and time.monotonic() - cached[0] < DISCOVERY_TTL:
+            paths = [p for p in cached[1] if (Path(p) / '.git').exists()]
+        else:
+            paths = discover(roots, broad=True)
+            DISCOVERY_CACHE[key] = (time.monotonic(), paths)
+        REPOS.update(paths)
+        return paths
 
 
 def repo_summary(repo, files=None):
@@ -881,9 +950,13 @@ def repo_lock(repo):
         return REPO_LOCKS.setdefault(os.path.normcase(str(Path(repo).resolve())), threading.RLock())
 
 
-def repo_listing(context, *, with_snapshot=False):
-    roots = ROOTS if context.get('all') else ([context['project']] if context['project'] else [])
-    paths = discover(roots)
+def repo_listing(context, *, with_snapshot=False, roots=None, refresh=False):
+    if context.get('all'):
+        roots = scan_roots(roots)
+        context = {**context, 'scanRoots': [str(p) for p in roots]}
+        paths = discover_all(roots, refresh)
+    else:
+        paths = discover([context['project']] if context['project'] else [])
     selected = (context['project'] if context['project'] in paths else paths[0]) if paths and with_snapshot else None
     with ThreadPoolExecutor(max_workers=8) as pool:
         detail = pool.submit(snapshot, selected) if selected else None
@@ -911,6 +984,8 @@ def action(data):
             return {'message': ai_complete(config, 'diff --git a/README.md b/README.md\n+更新使用说明')}
         save_ai_config(config)
         return {'saved': True}
+    if op == 'scan_directories':
+        return scan_directories(data.get('path'))
     if op == 'codex_projects':
         return codex_projects()
     def follow():
@@ -922,7 +997,7 @@ def action(data):
                 return next((p for p in codex_projects() if p['id'] == explicit),
                             {'project': None, 'source': 'Codex', 'reason': 'invalid-project'})
             return active_codex_project()
-        fallback = Path(ROOTS[0]).resolve() if ROOTS and Path(ROOTS[0]).is_dir() else ROOT
+        fallback = Path(FALLBACK_ROOT).resolve() if Path(FALLBACK_ROOT).is_dir() else ROOT
         return {'project': str(fallback), 'name': fallback.name, 'source': '本机', 'manual': True}
     if op == 'context':
         return follow()
@@ -930,7 +1005,7 @@ def action(data):
         context = follow()
         if data.get('all'):
             context = {'project': None, 'all': True, 'source': context.get('source')}
-        return repo_listing(context)
+        return repo_listing(context, roots=data.get('scanRoots'), refresh=bool(data.get('refreshScan')))
     if op == 'watch_status':
         repo = data.get('repo')
         if repo not in REPOS:
@@ -2299,9 +2374,8 @@ if __name__ == '__main__':
                         help='关闭热更新（不监视页面构建产物 / server.py 的改动）')
     args = parser.parse_args()
     PORT = args.port
-    ROOTS = args.root or list(dict.fromkeys(
-        [ROOT] + [Path.home() / 'Desktop' / p for p in ('my-projects', 'projects')]
-        + ([Path.home() / 'Documents' / 'projects'] if IS_WINDOWS else [])))
+    ROOTS = args.root or []
+    FALLBACK_ROOT = args.root[0] if args.root else ROOT
     if not args.no_claude_hook and PORT == 4368:
         try:
             print('git-panel:', install_launch_hook(), file=sys.stderr, flush=True)

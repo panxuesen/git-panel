@@ -53,8 +53,9 @@ export function selectRepo(path: string) {
 
 const scopeKey = (c: any) => (c.all ? 'all' : (c.source || '') + ':' + (c.project || c.reason))
 
-export async function refreshRepos(result?: any) {
-  result ??= await call('repos', { all: app.allRepos })
+export async function refreshRepos(result?: any, refreshScan = false) {
+  result ??= await call('repos', { all: app.allRepos, refreshScan,
+    scanRoots: app.scanRoots ?? undefined })
   const previous = app.scope && scopeKey(app.scope)
   app.scope = result.context
   app.repos = result.repos

@@ -116,7 +116,7 @@ py -3 server.py --port 4368
 | 参数 | 说明 |
 | --- | --- |
 | `--port` | 监听端口，默认 `4368` |
-| `--root` | 扫描仓库的目录，可重复；默认当前 Git Panel 克隆目录、`~/Desktop/my-projects` 和 `~/Desktop/projects`；Windows 还包括 `~/Documents/projects` |
+| `--root` | 扫描仓库的目录，可重复；默认不扫描任何目录；全部仓库模式可通过「设置扫描范围」选择目录，点击「刷新」重新扫描 |
 | `--no-claude-hook` | 不在 Claude Code 设置里注册 SessionStart 钩子 |
 | `--no-reload` | 关闭热更新 |
 

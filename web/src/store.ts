@@ -9,6 +9,7 @@ export const app = reactive({
   scope: null as Scope | null,        // the project the panel follows
   repos: [] as Repo[],                // the repository list
   repo: '',                           // path of the selected repository
+  scanRoots: readJson<string[] | null>('gp-scan-roots', null),
   allRepos: false,                    // 查看全部仓库 instead of following the project
   generatingMessage: false,
   busy: false,                        // a foreground action (run) is in progress

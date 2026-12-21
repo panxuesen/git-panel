@@ -13,6 +13,7 @@ import RepoPanel from './components/RepoPanel.vue'
 import { refreshRepos } from './actions'
 import { startBackground } from './hot'
 import { app, call, run } from './store'
+import ScanDirectoryPicker from './components/ScanDirectoryPicker.vue'
 import { prefs, sessionPrefs } from './lib/storage'
 import { endColDrag, startColDrag } from './ui/colDrag'
 
@@ -38,7 +39,25 @@ const toggleScope = run(async () => {
   catch (e) { app.allRepos = !app.allRepos; throw e }
   finally { app.scopeLoading = false }
 })
-const refresh = run(async () => { await refreshRepos() })
+const refresh = run(async () => {
+  app.scopeLoading = app.allRepos
+  try { await refreshRepos(undefined, true) }
+  finally { app.scopeLoading = false }
+})
+const scanPicker = ref<InstanceType<typeof ScanDirectoryPicker>>()
+const configureScan = () => scanPicker.value?.show()
+const saveScan = run(async (roots: string[]) => {
+  const previous = app.scanRoots
+  app.scanRoots = roots
+  app.scopeLoading = true
+  try {
+    await refreshRepos(undefined, true)
+    prefs.setItem('gp-scan-roots', JSON.stringify(app.scanRoots))
+  } catch (e) {
+    app.scanRoots = previous
+    throw e
+  } finally { app.scopeLoading = false }
+})
 
 /* ---------- layout ----------
    Two-column width (between the narrow and the very wide layouts): the commit box sits under
@@ -134,7 +153,8 @@ onBeforeUnmount(() => notTwoColumn.removeEventListener('change', onMedia))
       <option v-for="p in app.codexProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
     </select>
     <button id="scope-toggle" class="mini" :class="{ loading: app.scopeLoading }" :aria-busy="app.scopeLoading || undefined"
-            :disabled="app.busy" @click="toggleScope">{{ app.allRepos ? '跟随项目' : '查看全部仓库' }}</button>
+            :disabled="app.busy" @click="toggleScope">{{ app.scopeLoading ? '加载中…' : app.allRepos ? '跟随项目' : '查看全部仓库' }}</button>
+    <button v-if="app.allRepos" class="mini" :disabled="app.busy" @click="configureScan">设置扫描范围</button>
     <ApiSettings />
     <button id="refresh" class="mini" :disabled="app.busy" @click="refresh">刷新</button>
   </header>
@@ -162,5 +182,6 @@ onBeforeUnmount(() => notTwoColumn.removeEventListener('change', onMedia))
   <HoverTip />
   <BlameCard />
   <AskDialog />
+  <ScanDirectoryPicker ref="scanPicker" @save="saveScan" />
   <DropdownPopover />
 </template>

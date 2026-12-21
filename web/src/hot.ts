@@ -3,13 +3,12 @@
    - hot reload (热更新): the server reports the built page's mtime and its own start time. When
      the page was rebuilt, or the server restarted after server.py changed, the page reloads
      itself, but only while idle: no task running, no dialog or dropdown open, nothing being
-     typed, no two-click button armed. What is on screen (repository, scope, expanded commits,
+     typed. What is on screen (repository, scope, expanded commits,
      the open diff, scroll positions, the typed commit message) is saved to sessionStorage
      first and put back after the reload. */
 import { clearDiff, detail, load, loadConflict, openRepoFile, refreshRepos, render } from './actions'
 import { sessionPrefs } from './lib/storage'
 import { app, call, notice, run } from './store'
-import { armed } from './ui/armed'
 import { askState } from './ui/ask'
 import { dd } from './ui/dropdown'
 
@@ -81,7 +80,7 @@ let hotTimer = 0
 const SCROLLERS = ['repo-list', 'files', 'history', 'diff-view']
 
 function hotIdle() {
-  if (app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || armed.key) return false
+  if (app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config) return false
   const a = document.activeElement as HTMLInputElement | null
   // Typing in the filter or the message box: wait until focus leaves it.
   if (a && a.matches('textarea, input:not([type=hidden])') && a.value) return false

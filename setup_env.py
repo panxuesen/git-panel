@@ -1,6 +1,5 @@
 """Shared initialization after the platform bootstrap has located Python, Git and Node."""
 import argparse
-import getpass
 import os
 from pathlib import Path
 import shutil
@@ -66,32 +65,20 @@ def prepare_helper():
         print('待授权：系统设置 → 隐私与安全性 → 辅助功能，允许实际运行 Git Panel 的程序访问。')
 
 
-def prepare_git(interactive):
+def prepare_git():
     for key, label in (('user.name', 'Git 提交人名称'), ('user.email', 'Git 提交人邮箱')):
         if output('git', 'config', '--get', key):
             print(f'{label}已配置。')
             continue
-        value = input(f'{label}未配置，输入新值（回车跳过）：').strip() if interactive else ''
-        if value:
-            run('git', 'config', '--global', key, value)
-        else:
-            print(f'待配置：{label}，可在 Git Panel 中设置。')
+        print(f'待配置：{label}，可在 Git Panel 中设置。')
     print('远端认证按仓库使用现有 SSH/HTTPS 凭据；请按需配置 Git Credential Manager 或 SSH Key。')
 
 
-def prepare_ai(interactive):
-    config = server.ai_config()
+def prepare_ai():
     if server.AI_CONFIG.exists():
         print('检测到已保存的 AI API 配置，保留现有设置。')
         return
     print('AI 默认使用 Groq GPT-OSS-120B，申请 Key：https://console.groq.com/keys')
-    if interactive:
-        key = getpass.getpass('输入 Groq API Key（回车跳过，也可在页面配置）：').strip()
-        if key:
-            config['api_key'] = key
-            server.save_ai_config(server.validate_ai_config(config))
-            print('AI 配置已保存。')
-            return
     print('AI Key 可稍后在页面顶部“API 配置”中填写。')
 
 
@@ -225,17 +212,16 @@ def start_service(port=4368):
 def main():
     parser = argparse.ArgumentParser(description='初始化 Git Panel 环境')
     parser.add_argument('--start', action='store_true', help='初始化后启动服务')
-    parser.add_argument('--non-interactive', action='store_true', help='跳过首次配置提问')
+    parser.add_argument('--non-interactive', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    interactive = sys.stdin.isatty() and not args.non_interactive
     print('Python:', sys.version.split()[0])
     print(output('git', '--version'))
     prepare_node()
     print('Node.js:', output('node', '--version'))
     prepare_helper()
     prepare_frontend()
-    prepare_git(interactive)
-    prepare_ai(interactive)
+    prepare_git()
+    prepare_ai()
     print('环境初始化完成。启动服务后访问 http://127.0.0.1:4368/')
     if args.start:
         start_service()

@@ -132,7 +132,6 @@ export const commit = run(async () => {
   if (!s) throw new Error('请先选择仓库')
   if (!s.staged) throw new Error('暂存区为空，无法提交')
   if (!app.message.trim()) throw new Error('请输入提交信息或先生成')
-  if (!await ask('提交当前暂存区到 ' + (s.branch || '当前检出位置') + '？')) return
   render(await call('commit', { tree: s.tree, branch: s.branch, message: app.message }))
   app.message = ''
   notice('提交成功', true)
@@ -195,20 +194,15 @@ export function mergeItems(s: Snapshot): DdItem[] {
   return items
 }
 
-const DIRTY = '\n\n工作区有未提交的改动。Git 会尽量带过去；如果会被覆盖，切换会失败，不会丢失改动。'
-
 export const switchBranch = (value: string) => run(async () => {
   const s = app.state
   if (!s || !value || value === s.branch) return
-  const dirty = s.files.length ? DIRTY : ''
   if (value.startsWith('remote:')) {
     const ref = value.slice(7)
-    if (!await ask('从 ' + ref + ' 创建本地跟踪分支并切换过去？' + dirty)) return
     render(await call('checkout_remote', { ref }))
   } else {
     const target = s.branches.find(b => b.name === value)
     if (target?.elsewhere) throw new Error('该分支已在另一个工作树中检出：' + target.elsewhere)
-    if (!await ask('切换到分支 ' + value + '？' + dirty)) return
     render(await call('checkout', { branch: value }))
   }
   clearDiff()
@@ -241,9 +235,6 @@ export const isHeadCommit = (c: { hash: string; refs: string }) =>
 export const viewCommit = (c: { hash: string; short: string; title: string }) => run(async () => {
   if (app.state?.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再切换版本')
   const back = app.state?.branch || app.state?.detachedFrom?.name || ''
-  if (!await ask('切到 ' + c.short + '「' + c.title + '」查看？\n'
-    + '本地代码会变成这个提交时的版本，不会产生更改，也不会改动任何分支。这时不在分支上，看完请点分支栏的「回到 '
-    + (back || '分支') + '」。', '切换')) return
   const result = await call('checkout_commit', { commit: c.hash })
   clearDiff(); render(result)
   notice('正在查看 ' + c.short + ' 的代码' + (back ? '，看完点「回到 ' + back + '」' : ''), true)
@@ -253,9 +244,6 @@ export const viewCommit = (c: { hash: string; short: string; title: string }) =>
 // up as changes and committing it adds a new commit on top.
 export const rollback = (c: { hash: string; short: string; title: string }) => run(async () => {
   if (app.state?.files.length) throw new Error('工作区有未提交的改动，请先提交或储藏，再回滚')
-  if (!await ask('把工作区回滚到 ' + c.short + '「' + c.title + '」？\n'
-    + '本地文件会变成这个提交时的内容，分支和提交历史不变。和当前提交的差异会显示为未暂存的更改，提交后会在 '
-    + (app.state?.branch || '当前位置') + ' 上新增一次提交。', '回滚')) return
   const result = await call('rollback', { commit: c.hash })
   clearDiff(); render(result)
   const done = result.rolledBack
@@ -271,23 +259,12 @@ export function mergeMessage(m: any) {
     : `已把 ${m.source} 合并到 ${m.into}（${m.count} 个提交，生成了合并提交）`
 }
 
-export function askConflictMerge(name: string, w: { source: string; into: string; files: string[] }) {
-  const listed = w.files.slice(0, 8).join('、') + (w.files.length > 8 ? ` 等 ${w.files.length} 个文件` : '')
-  return ask(`${name}：把 ${w.source} 合并到 ${w.into} 会产生冲突\n冲突文件：${listed}\n\n继续合并后，冲突文件会列在「更改」里，可以逐处选择保留当前（${w.into}）还是传入（${w.source}）的内容，全部解决后点「完成合并」。也可以随时「放弃合并」，回到合并前的状态。`, '仍要合并')
-}
-
 // 拉取 when the branch and its upstream have diverged: merge the upstream into it instead.
 async function mergeUpstream(result: any) {
-  const d = result.diverged, name = baseName(result.path)
-  const go = await ask(`${d.branch} 和 ${d.upstream} 已分叉\n本地领先 ${d.ahead} 个提交、落后 ${d.behind} 个提交，无法快进。\n\n要把 ${d.upstream} 合并到 ${d.branch} 吗？会生成一个合并提交；有冲突时会先告诉你。`, '合并')
-  if (!go) return { result, message: `已取消：${d.branch} 和 ${d.upstream} 已分叉，没有改动`, warn: true }
-  const args = { kind: 'remote', source: d.upstream, branch: d.branch, repo: result.path }
-  let merged = await call('sync_branch', args)
-  if (merged.wouldConflict) {
-    render(merged)
-    if (!await askConflictMerge(name, merged.wouldConflict)) return { result: merged, message: '已取消合并，工作区没有改动', warn: true }
-    merged = await call('sync_branch', { ...args, allowConflicts: true })
-  }
+  const d = result.diverged
+  const merged = await call('sync_branch', {
+    kind: 'remote', source: d.upstream, branch: d.branch, repo: result.path, allowConflicts: true,
+  })
   return { result: merged, message: mergeMessage(merged.merged), warn: merged.merged.mode === 'conflict' }
 }
 
@@ -430,15 +407,15 @@ export async function pushToRemote(remote: string) {
    Each row in the repository list has 检查更新 / 拉取 / 推送 / 升级版本号. They run in the
    background for that repository only (one at a time per repository). The header's 全部…
    buttons run the same actions on every listed repository. */
-export interface RepoAction { key: string; label: string; op: string; title: string; batch?: boolean; confirm?: boolean; batchLabel?: string }
+export interface RepoAction { key: string; label: string; op: string; title: string; batch?: boolean; batchLabel?: string }
 export const REPO_ACTIONS: RepoAction[] = [
   { key: 'fetch', label: '检查更新', op: 'repo_fetch', batch: true,
     title: '检查更新（git fetch）：从所有远端下载最新的提交和分支信息，只更新远端分支记录，不改本地分支和工作区' },
   { key: 'sync', label: '拉取', op: 'repo_sync', batch: true,
     title: '拉取：检查当前分支跟踪的远端有没有更新，并把当前分支快进到远端（只快进，分叉或会覆盖未提交改动时拒绝）' },
-  { key: 'push', label: '全自动推送', batchLabel: '全部推送', op: 'repo_push', confirm: true, batch: true,
+  { key: 'push', label: '全自动推送', batchLabel: '全部推送', op: 'repo_push', batch: true,
     title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送当前分支到它跟踪的远端（没有就推到 origin）。AI 生成会通过已配置的 AI API 发送暂存区差异' },
-  { key: 'bump', label: '升级版本号', op: 'bump_version', confirm: true,
+  { key: 'bump', label: '升级版本号', op: 'bump_version',
     title: '升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）' },
 ]
 
@@ -509,33 +486,22 @@ export async function runBatch(action: RepoAction) {
 export async function repoPickerAction(snap: Snapshot, mode: 'switch' | 'pull', item: DdItem) {
   const path = snap.path, name = baseName(path)
   if (app.repoTasks.has(path)) { notice(name + '：正在执行其他操作'); return }
-  let op: string, args: Record<string, unknown>, prompt: string
+  let op: string, args: Record<string, unknown>
   if (mode === 'switch') {
-    const dirty = snap.files.length ? DIRTY : ''
     if (item.value.startsWith('remote:')) {
       const ref = item.value.slice(7)
       op = 'checkout_remote'; args = { ref }
-      prompt = `${name}：从 ${ref} 创建本地跟踪分支并切换过去？` + dirty
     } else {
       op = 'checkout'; args = { branch: item.value }
-      prompt = `${name}：切换到分支 ${item.value}？` + dirty
     }
   } else {
     const at = item.value.indexOf(':')
     const kind = item.value.slice(0, at), source = item.value.slice(at + 1)
-    op = 'sync_branch'; args = { kind, source, branch: snap.branch }
-    prompt = `${name}：把 ${source} 合并到 ${snap.branch}？\n能快进就快进，否则生成一个合并提交；会产生冲突时会先告诉你，再决定要不要合并。`
+    op = 'sync_branch'; args = { kind, source, branch: snap.branch, allowConflicts: true }
   }
-  if (!await ask(prompt)) return
-  if (app.repoTasks.has(path)) { notice(name + '：正在执行其他操作'); return }
   app.repoTasks.set(path, mode)
   try {
-    let result = await call(op, { repo: path, ...args })
-    if (result.wouldConflict) {
-      updateRepo(result)
-      if (!await askConflictMerge(name, result.wouldConflict)) { notice(name + '：已取消合并，工作区没有改动'); return }
-      result = await call(op, { repo: path, ...args, allowConflicts: true })
-    }
+    const result = await call(op, { repo: path, ...args })
     if (mode === 'switch' && app.repo === path) clearDiff()
     updateRepo(result)
     if (result.merged?.mode === 'conflict') notice(name + '：' + mergeMessage(result.merged))

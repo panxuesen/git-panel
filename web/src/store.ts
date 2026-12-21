@@ -21,8 +21,6 @@ export const app = reactive({
   remoteFor: '',                      // repository that pick belongs to
   tasks: new Map<string, string>(),       // background remote task: button id -> repository path
   repoTasks: new Map<string, string>(),   // repository path -> action key running on it
-  armedRepo: '',                      // "path|action" waiting for its second click
-  armedBatch: '',                     // batch action waiting for its second click
   batch: { key: '', done: 0, total: 0 },
   activeKey: '',                      // marks the file row whose diff is open
   diff: null as DiffView | null,

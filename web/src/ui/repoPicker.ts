@@ -12,7 +12,7 @@ import { closeDropdown, dd, ddIsOpen, openDropdown, setDropdownStatus, type DdCo
 export const PICKERS = {
   switch: { label: '切换分支', title: '切换分支：在本地分支和远端分支之间切换（远端分支会检出为本地跟踪分支）',
     search: '搜索本地或远端分支' },
-  pull: { label: '拉取自', title: '拉取自：选一个本地或远端分支合并到这个仓库的当前分支。能快进就快进，否则生成合并提交；会冲突时先提示，确认后可以逐处解决冲突',
+  pull: { label: '拉取自', title: '拉取自：选一个本地或远端分支合并到这个仓库的当前分支。能快进就快进，否则生成合并提交；发生冲突时可以逐处解决冲突',
     search: '搜索要合并到当前分支的本地或远端分支' },
 }
 type Mode = keyof typeof PICKERS

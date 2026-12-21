@@ -5,8 +5,7 @@ import {
   generateMessage, pull, pushOne, pushToRemote, REPO_ACTIONS, stash, stashPop, switchBranch,
 } from '../actions'
 import { baseName, isConflict } from '../lib/format'
-import { app, notice, repoName } from '../store'
-import { armOrFire, isArmed } from '../ui/armed'
+import { app, notice } from '../store'
 import { ddIsOpen, toggleDropdown, type DdConfig } from '../ui/dropdown'
 import { usePanel } from '../ui/panel'
 import { openRepoPicker, pickerOpen } from '../ui/repoPicker'
@@ -44,16 +43,15 @@ const remoteDd: DdConfig = {
   items: () => (app.state?.remotes || []).map(r => ({ value: r, label: r, sub: r === app.state!.remote ? '当前分支跟踪的远端' : '' })),
   value: () => app.remote,
   onSelect: item => { app.remote = item.value },
-  // Per-remote push: first click arms the row's button, second pushes.
+  // Per-remote push.
   rowAction: item => {
-    const key = 'remote-push:' + item.value
     const pushing = app.tasks.has('remote:' + item.value)
     return {
-      label: isArmed(key) ? '确认推送？' : '推送',
-      cls: (pushing ? 'loading' : '') + (isArmed(key) ? ' armed' : ''),
+      label: '推送',
+      cls: pushing ? 'loading' : '',
       title: '只把当前分支推送到 ' + item.value + ' 的同名分支',
       disabled: [...app.tasks.keys()].some(k => k.startsWith('remote:')) || !app.state?.branch || app.tasks.has('push'),
-      onClick: () => { if (armOrFire(key)) pushToRemote(item.value) },
+      onClick: () => pushToRemote(item.value),
     }
   },
   footer: () => {
@@ -76,20 +74,12 @@ const identityTitle = computed(() => {
 
 /* ---------- buttons ---------- */
 const stashes = computed(() => s.value?.stashCount || 0)
-const remoteCount = () => (s.value?.remotes.length === 1 ? s.value.remotes[0] : '全部 ' + (s.value?.remotes.length || 0) + ' 个远端')
-const armKey = (id: string) => id + ':' + app.repo + '|' + (s.value?.branch || '')
-
-// Push is outward-facing, so it asks once more on the button itself.
 function onPush() {
-  if (running('push')) return
-  if (armOrFire(armKey('push'))) autoPush()
+  if (!running('push')) autoPush()
 }
 function onPushOne() {
-  if (running('push-one')) return
-  if (!armOrFire(armKey('push-one'))) return
-  pushOne()
+  if (!running('push-one')) pushOne()
 }
-const pushLabel = () => (s.value?.files.length ? '确认提交全部改动并推送到 ' : '确认推送到 ') + remoteCount() + '？'
 const pushTitle = computed(() => (s.value?.remotes.length
   ? '全自动推送：暂存全部改动，用 AI 生成提交信息并提交（提交信息框里已填写时直接用它），再把当前分支推送到全部远端（'
     + s.value.remotes.join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会通过已配置的 AI API 发送暂存区差异'
@@ -101,7 +91,6 @@ const pushOneTitle = computed(() => (!s.value?.remotes.length ? '没有配置远
 async function onBump() {
   const st = s.value
   if (!st || app.repoTasks.has(st.path)) return
-  if (!armOrFire(armKey('bump'))) return
   const { message, warn } = await execRepoAction(st, REPO_ACTIONS.find(a => a.key === 'bump')!)
   notice(message, !warn)
 }
@@ -172,11 +161,10 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
                 :title="s && !s.staged ? '暂存区为空，无法提交' : '提交暂存区（⌘Enter）'" @click="commit">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button id="push-one" class="msg-act" aria-label="推送" :class="{ loading: running('push-one'), armed: isArmed(armKey('push-one')) }"
+        <button id="push-one" class="msg-act" aria-label="推送" :class="{ loading: running('push-one') }"
                 :disabled="busy || running('push-one') || !s?.branch || !s?.remotes.length"
-                :title="isArmed(armKey('push-one')) ? '' : pushOneTitle" @click="onPushOne">
-          <template v-if="isArmed(armKey('push-one'))">确认推送到 {{ app.remote || '远端' }}？</template>
-          <svg v-else viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                :title="pushOneTitle" @click="onPushOne">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </div>
@@ -184,19 +172,19 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
       <button id="fetch" :class="{ loading: running('fetch') }" :disabled="busy || running('fetch') || !s?.remotes.length"
               title="检查更新（git fetch）：从所选远端下载最新的提交和分支信息，只更新远端分支记录（如 origin/master），不改本地分支和工作区" @click="fetchRemote">检查更新</button>
       <button id="pull" :class="{ loading: running('pull') }" :disabled="busy || running('pull') || !s?.upstream"
-              title="拉取：检查所选远端的更新，并把当前分支快进到它跟踪的远端分支（只快进）" @click="pull">拉取</button>
-      <button id="push" :class="{ loading: running('push'), armed: isArmed(armKey('push')) }"
-              :disabled="busy || running('push') || !s?.branch || !s?.remotes.length" :title="isArmed(armKey('push')) ? '' : pushTitle"
-              @click="onPush">{{ isArmed(armKey('push')) ? pushLabel() : '全自动推送' }}</button>
+              title="拉取：检查所选远端的更新，并同步当前分支；分叉时自动合并，冲突时进入冲突处理" @click="pull">拉取</button>
+      <button id="push" :class="{ loading: running('push') }"
+              :disabled="busy || running('push') || !s?.branch || !s?.remotes.length" :title="pushTitle"
+              @click="onPush">全自动推送</button>
       <button id="pull-from" class="repo-pick" aria-haspopup="listbox" :aria-expanded="!!s && pickerOpen(s.path, 'pull', 'main')"
               :class="{ loading: !!s && app.repoTasks.get(s.path) === 'pull' }"
               :disabled="busy || !s?.branch || (!!s && app.repoTasks.get(s.path) === 'pull')"
-              title="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；会冲突时先提示，确认后可以逐处解决冲突"
+              title="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；发生冲突时可以逐处解决冲突"
               @click.stop="onPullFrom">拉取自<span class="dd-caret" aria-hidden="true"></span></button>
-      <button id="bump" :class="{ loading: !!s && app.repoTasks.get(s.path) === 'bump', armed: isArmed(armKey('bump')) }"
+      <button id="bump" :class="{ loading: !!s && app.repoTasks.get(s.path) === 'bump' }"
               :disabled="busy || !s || app.repoTasks.has(s.path)"
               title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）"
-              @click="onBump">{{ isArmed(armKey('bump')) ? '确认升级 ' + repoName() + ' 的版本号？' : '升级版本号' }}</button>
+              @click="onBump">升级版本号</button>
       <button id="stash" :disabled="busy || !s?.files.length || s.files.some(isConflict)"
               title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净" @click="stash">储藏</button>
       <button id="stash-pop" :disabled="busy || !stashes"

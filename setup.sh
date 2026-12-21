@@ -15,7 +15,7 @@ done
 need_brew() {
   if ! command -v brew >/dev/null 2>&1; then
     echo "缺少 Homebrew，正在安装以补齐所需工具。"
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     for dir in /opt/homebrew/bin /usr/local/bin; do
       [[ ! -x "$dir/brew" ]] || eval "$("$dir/brew" shellenv)"
     done

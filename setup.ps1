@@ -15,7 +15,7 @@ function Install-Tool($Id) {
         throw "缺少 winget。请安装 Microsoft Store 的 App Installer，然后重新运行。"
     }
     Write-Host "正在安装 $Id ..."
-    & winget install --id $Id --exact --accept-package-agreements --accept-source-agreements
+    & winget install --id $Id --exact --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
     if ($LASTEXITCODE -ne 0) { throw "安装 $Id 失败，请检查 winget 输出。" }
     Refresh-Path
 }

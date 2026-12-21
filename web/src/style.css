@@ -18,7 +18,6 @@ button:disabled{opacity:.45;cursor:default}
 .mini{font-size:11px;padding:2px 7px;border-radius:5px}
 .icon{font-size:12px;line-height:1;padding:2px 6px;border-radius:5px;min-width:22px}
 .icon.discard:hover:not(:disabled){color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,transparent)}
-.icon.discard.armed{color:var(--red);border-color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent);white-space:nowrap}
 :focus-visible{outline:2px solid #7fd1b580;outline-offset:1px}
 input[type=search],textarea{width:100%;background:#12191c;border:1px solid var(--line2);border-radius:6px}
 input[type=search]{font-size:12px;padding:5px 8px;margin:6px 0}
@@ -115,7 +114,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:8px;p
 .path{flex:1;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .path .dir{color:var(--muted);font-size:11.5px;margin-left:5px}
 .row-actions{flex:none;display:flex;gap:3px;opacity:0}
-.file:hover .row-actions,.file.active .row-actions,.file:focus-within .row-actions,.row-actions:has(.armed){opacity:1}
+.file:hover .row-actions,.file.active .row-actions,.file:focus-within .row-actions{opacity:1}
 .empty{color:var(--muted);font-size:12px;margin:4px 2px}
 
 .commit-box{flex:none}
@@ -142,8 +141,6 @@ button.loading{position:relative;padding-left:25px;pointer-events:none}
 button.loading:disabled{opacity:.85}
 button.loading::before{content:"";position:absolute;left:9px;top:50%;width:10px;height:10px;margin-top:-6px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gp-spin .7s linear infinite}
 @keyframes gp-spin{to{transform:rotate(360deg)}}
-button.armed{border-color:#8a7333;color:var(--amber);background:#2a2618}
-button.armed:hover:not(:disabled){border-color:var(--amber);background:#332e1c}
 .sync>button:not(.dd){flex:none}
 #notice{white-space:pre-wrap;color:var(--warn);font-size:12px;margin-top:6px}
 #notice:empty{display:none}

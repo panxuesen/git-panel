@@ -4,7 +4,6 @@ import { initRepo, listRepoDir, openRepoFile, REPO_ACTIONS, runBatch, runRepoAct
 import { baseName } from '../lib/format'
 import type { Repo, TreeEntry } from '../lib/types'
 import { app } from '../store'
-import { armOrFire, isArmed } from '../ui/armed'
 import { closeDropdown, dd, ddIsOpen, moveDropdownAnchor, openDropdown, type DdConfig } from '../ui/dropdown'
 import { usePanel } from '../ui/panel'
 import { colDrag, onColDragEnd } from '../ui/colDrag'
@@ -83,36 +82,27 @@ async function refreshOpenTrees(event: Event) {
 }
 
 /* ---------- row actions ---------- */
-// 推送 and 升级版本号 change things, so they take a second click within 6 seconds.
 function onRepoAction(r: Repo, a: RepoAction) {
   if (app.repoTasks.has(r.path)) return
-  if (a.confirm && !armOrFire('repo:' + r.path + '|' + a.key)) return
   runRepoAction(r, a)
 }
 
 /* ---------- batch actions for every listed repository ---------- */
 const scopeLabel = computed(() => (app.scope?.all ? '桌面上全部仓库' : '当前项目的全部仓库'))
-// Names for the batch confirm label: "a、b、c" or "a、b、c 等 5 个仓库".
-function repoNames(list: Repo[]) {
-  const names = list.map(r => baseName(r.path))
-  return names.length <= 3 ? names.join('、') : names.slice(0, 3).join('、') + ' 等 ' + names.length + ' 个仓库'
-}
 function batchLabel(a: RepoAction) {
   if (app.batch.key === a.key) return `${a.label} ${app.batch.done}/${app.batch.total}`
-  if (isArmed('batch:' + a.key)) return '确认推送 ' + repoNames(app.repos) + '？'
   return a.batchLabel || '全部' + a.label
 }
 function onBatch(a: RepoAction) {
   if (app.batch.key) return
-  if (a.confirm && !armOrFire('batch:' + a.key)) return
   runBatch(a)
 }
 
 /* ---------- row actions that do not fit: trailing ⋯ menu ----------
    The buttons stay on one line. When the column is too narrow, buttons are hidden from the
-   end and listed in a ⋯ menu instead. A button that is running, waiting for its second click
+   end and listed in a ⋯ menu instead. A button that is running
    or has its branch list open is never hidden, and neither is one just picked from the menu,
-   so its spinner / "确认？" / list stays visible on the row. Widths are measured once per
+   so its spinner / list stays visible on the row. Widths are measured once per
    label and state, so this stays fast with a hundred or more repositories. The `hidden`
    attributes are set here directly; the template never binds them. */
 const force = { path: '', key: '' }
@@ -138,7 +128,7 @@ function fitRepoActions() {
     if (total <= room + 0.5) continue
     more.hidden = false
     let used = total + gap + widthOf(more)
-    const keep = (b: HTMLElement) => b.matches('.loading,.armed,[aria-expanded="true"]')
+    const keep = (b: HTMLElement) => b.matches('.loading,[aria-expanded="true"]')
       || (force.path === acts.dataset.path && force.key === b.dataset.key)
     for (let i = buttons.length - 1; i >= 0 && used > room + 0.5; i--) {
       if (keep(buttons[i])) continue
@@ -205,7 +195,7 @@ function openMore(r: Repo, e: MouseEvent) {
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>仓库</button>
       <span id="repo-batch" class="repo-batch push">
         <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini"
-                :class="{ loading: app.batch.key === a.key, armed: isArmed('batch:' + a.key) }"
+                :class="{ loading: app.batch.key === a.key }"
                 :title="`对${scopeLabel}（${app.repos.length} 个）执行「${a.label}」。` + a.title"
                 :disabled="app.busy || !!app.batch.key || !app.repos.length" @click.stop="onBatch(a)">{{ batchLabel(a) }}</button>
       </span>
@@ -234,9 +224,9 @@ function openMore(r: Repo, e: MouseEvent) {
                   :aria-expanded="pickerOpen(r.path, mode)" :disabled="app.repoTasks.has(r.path)"
                   @click.stop="openRepoPicker(r, mode, $event.currentTarget as HTMLElement)">{{ PICKERS[mode].label }}<span class="dd-caret"></span></button>
           <button v-for="a in REPO_ACTIONS" :key="a.key" class="mini repo-act"
-                  :class="{ loading: app.repoTasks.get(r.path) === a.key, armed: isArmed('repo:' + r.path + '|' + a.key) }"
+                  :class="{ loading: app.repoTasks.get(r.path) === a.key }"
                   :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
-                  :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ isArmed('repo:' + r.path + '|' + a.key) ? '确认？' : a.label }}</button>
+                  :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>
           <button class="mini repo-act repo-more" data-more="1" title="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
                   aria-haspopup="listbox" :aria-expanded="ddIsOpen('repo-more', r.path)" hidden @click.stop="openMore(r, $event)">⋯</button>
         </div>

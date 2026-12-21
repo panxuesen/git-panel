@@ -10,6 +10,7 @@
 - 提交图、回滚、检出指定提交
 - 合并冲突处理
 - 一键"推送"：暂存全部改动，用 AI 生成中文提交信息，提交并推送
+- 提交、推送、切换分支、回滚、合并、放弃更改和升级版本号等操作点击后直接执行；配置表单用于填写必需信息
 - 初始化 Git 仓库并设置远端 origin
 - 重新构建页面或修改 `server.py` 后自动热更新
 
@@ -45,14 +46,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 - macOS 检测 Command Line Tools，按需编译 Swift 辅助程序；缺少工具时使用 Homebrew 或系统安装窗口。
 - Windows 使用 winget 按需补齐工具，跳过 macOS 专用辅助程序。如果 winget 不可用，先安装 Microsoft Store 的 App Installer。
 - 检查前端依赖，首次按锁文件安装，已有兼容依赖直接使用；随后构建网页。
-- 检查 Git 提交人名称和邮箱，缺失时询问是否填写。
-- 检查已有 AI 配置，首次运行时可选填 Groq API Key。
+- 检查 Git 提交人名称和邮箱，缺失时在页面中配置。
+- 检查已有 AI 配置，首次运行可直接启动；需要 AI 功能时在页面填写 Groq API Key。
 - 提示需要手动完成的辅助功能权限和远端认证。
 - 启动时检查 4368 端口，结束旧监听进程并确认释放后重新启动；如果是当前项目的 macOS LaunchAgent，则直接重启托管服务，避免自动拉起导致端口冲突。启动后自动验证本地 API。
 
 脚本可重复执行。已可用的不同版本无需重新安装，现有 Git 和 AI 设置会保留。如果系统工具安装弹出窗口，完成后重新运行脚本即可。
 
-仅初始化、不启动服务时，macOS 执行 `./setup.sh`，Windows 执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`。自动化场景可分别添加 `--non-interactive` 或 `-NonInteractive`，跳过 Git 身份和 API Key 的填写提示。
+仅初始化、不启动服务时，macOS 执行 `./setup.sh`，Windows 执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`。初始化默认自动执行，系统安装或权限授权窗口仍需按操作系统提示处理。
 
 启动后打开 <http://127.0.0.1:4368/>。
 

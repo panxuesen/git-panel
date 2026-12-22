@@ -34,13 +34,12 @@ interface LayoutSettings { automatic: boolean; custom: CustomLayout | null }
 const key = 'gp-workbench-layout-v2'
 const allPanels = Object.keys(panels) as Panel[]
 const modeForWidth = (): Mode => window.innerWidth <= 820 ? 'single' : window.innerWidth < 1680 ? 'double' : 'triple'
-const maxColumns = (mode: Mode) => mode === 'triple' ? 3 : 2
 const sideCount = (mode: Mode, columns: Panel[][]) => columns.length - (mode === 'double' ? 1 : 0)
 
 function validColumns(mode: Mode, columns: unknown): columns is Panel[][] {
   if (!Array.isArray(columns) || !columns.every(Array.isArray)) return false
   const count = sideCount(mode, columns)
-  if (count < 1 || count > 3) return false
+  if (count < 1 || count > allPanels.length) return false
   const ids = columns.flat()
   return ids.length === allPanels.length && allPanels.every(id => ids.filter(item => item === id).length === 1)
 }
@@ -366,7 +365,6 @@ function nudgeHeight(event: KeyboardEvent, resize: () => (delta: number) => void
 
 const dragged = ref<Panel | null>(null)
 const target = ref<{ column: number; index: number; split?: 'left' | 'right' } | null>(null)
-const canSplit = computed(() => count.value < (settings.value.automatic ? maxColumns(mode.value) : 3))
 function startCardDrag(event: DragEvent) {
   const grip = (event.target as HTMLElement).closest('.card-grip')
   const panel = grip?.closest<HTMLElement>('[data-card]')?.dataset.card as Panel | undefined
@@ -383,7 +381,7 @@ function dragOver(event: DragEvent) {
   if (hidden(number)) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  if (canSplit.value && number < count.value) {
+  if (number < count.value) {
     const bounds = column.getBoundingClientRect()
     const edge = Math.min(72, bounds.width * 0.2)
     if (event.clientX <= bounds.left + edge || event.clientX >= bounds.right - edge) {
@@ -409,7 +407,7 @@ function dropCard(event: DragEvent) {
     const old = rearranged[source].indexOf(panel)
     rearranged[source].splice(old, 1)
     const widths = [...shares.value]
-    if (split && canSplit.value && column < count.value) {
+    if (split && column < count.value) {
       const insert = column + (split === 'right' ? 1 : 0)
       widths[column] /= 2
       widths.splice(insert, 0, widths[column])
@@ -478,7 +476,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <span v-if="!column.length && dragged && !hidden(i)" class="drop-hint">拖到此处</span>
-      <template v-if="dragged && canSplit && i < count && !hidden(i)">
+      <template v-if="dragged && i < count && !hidden(i)">
         <div class="split-guide split-left" :class="{ active: target?.column === i && target.split === 'left' }">
           <span>新建左列</span>
         </div>

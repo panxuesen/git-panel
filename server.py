@@ -182,6 +182,167 @@ def active_codex_project():
         return {**context, 'reason': 'unavailable'}
     return {**context, 'reason': 'no-project'}
 
+
+DSH_HOME = Path(os.environ.get('DSH_HOME') or (Path.home() / '.dsh'))
+DSH_CURRENT_KEY = b'dsh.sessions.current'
+DSH_SESSION_FILE = Path.home() / '.config' / 'git-panel' / 'dsh-session.json'
+DSH_SESSION_PATTERN = re.compile(r'^session-[0-9a-fA-F-]+$')
+
+
+def dsh_local_storage_dirs():
+    """Electron user-data locations of DSH's renderer localStorage (LevelDB)."""
+    if IS_WINDOWS:
+        base = os.environ.get('APPDATA')
+        return [Path(base) / '@deepseek-ai' / 'dsh-desktop' / 'Local Storage' / 'leveldb'] if base else []
+    if sys.platform == 'darwin':
+        base = Path.home() / 'Library' / 'Application Support'
+    else:
+        base = Path.home() / '.config'
+    return [base / '@deepseek-ai' / 'dsh-desktop' / 'Local Storage' / 'leveldb']
+
+
+def dsh_local_session():
+    """The session in DSH's persisted localStorage, plus that file's mtime.
+
+    Chromium only writes localStorage to disk about five seconds after it changes, so
+    this lags behind a session switch. The client plugin's report (below) is immediate.
+    """
+    for directory in dsh_local_storage_dirs():
+        try:
+            files = sorted((path for path in directory.iterdir() if path.is_file()),
+                           key=lambda path: path.stat().st_mtime, reverse=True)
+        except OSError:
+            continue
+        for path in files:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            found = None
+            start = 0
+            while True:
+                start = data.find(DSH_CURRENT_KEY, start)
+                if start < 0:
+                    break
+                match = re.search(rb'"sessionId"\s*:\s*"(session-[0-9a-fA-F-]+)"', data[start:start + 400])
+                if match:
+                    found = match.group(1).decode('ascii')
+                start += len(DSH_CURRENT_KEY)
+            if found:
+                try:
+                    return found, path.stat().st_mtime
+                except OSError:
+                    return found, 0.0
+    return None, 0.0
+
+
+def dsh_current_session():
+    return dsh_local_session()[0]
+
+
+def dsh_reported_session():
+    """The session last reported by the DSH client plugin, plus the report's mtime."""
+    try:
+        values = json.loads(DSH_SESSION_FILE.read_text(encoding='utf-8'))
+        session = values.get('session') if isinstance(values, dict) else None
+        if isinstance(session, str) and DSH_SESSION_PATTERN.fullmatch(session):
+            return session, DSH_SESSION_FILE.stat().st_mtime
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None, 0.0
+
+
+def save_dsh_session(session):
+    DSH_SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=DSH_SESSION_FILE.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump({'session': session}, handle)
+            handle.close()
+            temp.replace(DSH_SESSION_FILE)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def dsh_sessions():
+    """DSH sessions with a local project, most recently active first."""
+    sessions = {}
+    try:
+        state = json.loads((DSH_HOME / 'storages' / 'workspace.json').read_text(encoding='utf-8'))
+        archived = set((state.get('global') or {}).get('archivedSessionIds') or [])
+        for workspace in ((state.get('tables') or {}).get('workspaces') or {}).values():
+            if not isinstance(workspace, dict):
+                continue
+            folder = workspace.get('path')
+            if not isinstance(folder, str):
+                continue
+            project = Path(folder)
+            if not project.is_dir():
+                continue
+            title = workspace.get('title')
+            for session in workspace.get('sessionIds') or []:
+                if isinstance(session, str) and session not in archived:
+                    sessions[session] = {
+                        'project': str(project.resolve()),
+                        'name': title if isinstance(title, str) and title else project.name,
+                    }
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    activity = {}
+    try:
+        for path in (DSH_HOME / 'storages' / 'session_projcache' / 'sessions').glob('session-*.json'):
+            try:
+                activity[path.stem] = path.stat().st_mtime
+            except OSError:
+                pass
+            if path.stem in sessions:
+                continue
+            try:
+                record = json.loads(path.read_text(encoding='utf-8'))
+                folder = record['record']['identity']['cwd']
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            if isinstance(folder, str) and Path(folder).is_dir():
+                project = Path(folder).resolve()
+                if project not in (Path('/'), Path.home()):
+                    sessions[path.stem] = {'project': str(project), 'name': project.name}
+    except OSError:
+        pass
+    try:
+        for workspace in (DSH_HOME / 'sessions').iterdir():
+            try:
+                folders = workspace.iterdir() if workspace.is_dir() else ()
+                for folder in folders:
+                    if folder.name not in sessions or not folder.is_dir():
+                        continue
+                    for path in folder.iterdir():
+                        if path.is_file() and path.name.startswith('session.') and path.name.endswith('.zstd'):
+                            activity[folder.name] = max(activity.get(folder.name, 0), path.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    sessions = [{**info, 'id': session, 'session': session, 'source': 'DSH',
+                 'activity': activity.get(session, 0)} for session, info in sessions.items()]
+    sessions.sort(key=lambda entry: entry['activity'], reverse=True)
+    return sessions
+
+
+def active_dsh_project():
+    context = {'project': None, 'source': 'DSH'}
+    sessions = dsh_sessions()
+    if not sessions:
+        return {**context, 'reason': 'unavailable' if not DSH_HOME.is_dir() else 'no-session'}
+    local_session, local_time = dsh_local_session()
+    reported_session, reported_time = dsh_reported_session()
+    # The plugin reports a switch immediately. The localStorage copy is a fallback,
+    # used when the plugin is absent or when it holds an older value.
+    current = (reported_session if reported_session and reported_time >= local_time
+               else local_session)
+    chosen = next((session for session in sessions if session['session'] == current), sessions[0])
+    return {'project': chosen['project'], 'name': chosen['name'], 'source': 'DSH', 'session': chosen['session']}
+
+
 FOREGROUND_LOCK = threading.Lock()
 last_foreground_agent = None
 
@@ -196,7 +357,7 @@ def foreground_agent():
                                             text=True, timeout=2).strip()
         except (OSError, subprocess.SubprocessError):
             return None
-        if agent in ('claude', 'codex'):
+        if agent in ('claude', 'codex', 'dsh'):
             last_foreground_agent = agent
         # Opening the panel in an external browser should keep the agent it followed.
         return last_foreground_agent
@@ -505,29 +666,48 @@ def snapshot(repo, *, include_index=True):
         tree = git(repo, 'write-tree').strip() if include_index and not any(
             f['code'] in CONFLICTS for f in files
         ) else ''
-        stashes = stash_list(repo)
-        summary = repo_summary(repo, files)
-        return {
-            'workspaceVersion': workspace_version(repo, files),
-            **summary,
-            'pushBranch': push_target_ref(repo, summary['branch']).removeprefix('refs/heads/') if summary['branch'] else '',
-            'status': git(repo, 'status', '--short', '--branch').splitlines()[0],
-            'files': files[:MAX_FILES],
-            'truncated': len(files) > MAX_FILES,
-            'branches': branch_list(repo),
-            'remoteBranches': remote_branches(repo),
-            'remotes': git(repo, 'remote').splitlines(),
-            'remoteUrls': remote_urls(repo),
-            'identity': commit_identity(repo),
-            'stashCount': len(stashes),
-            'stashes': stashes,
-            'head': git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '',
-            'detachedFrom': detached_from(repo),
-            'merging': merge_state(repo),
-            'history': commit_graph(repo),
-            'staged': git(repo, 'diff', '--cached', '--stat'),
-            'tree': tree,
-        }
+        # Each git invocation costs a process start, and a snapshot needs ~20 of them.
+        # They only read the repository (the caller holds repo_lock), so run them
+        # together; switching a project stays fast instead of waiting for them in turn.
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            stashes = pool.submit(stash_list, repo)
+            summary = pool.submit(repo_summary, repo, files)
+            version = pool.submit(workspace_version, repo, files)
+            status = pool.submit(lambda: git(repo, 'status', '--short', '--branch').splitlines()[0])
+            branches = pool.submit(branch_list, repo)
+            remote_branches_future = pool.submit(remote_branches, repo)
+            remotes = pool.submit(lambda: git(repo, 'remote').splitlines())
+            remote_urls_future = pool.submit(remote_urls, repo)
+            identity = pool.submit(commit_identity, repo)
+            head = pool.submit(lambda: git(repo, 'rev-parse', 'HEAD').strip() if has_head(repo) else '')
+            detached_future = pool.submit(detached_from, repo)
+            merging = pool.submit(merge_state, repo)
+            history = pool.submit(commit_graph, repo)
+            staged = pool.submit(lambda: git(repo, 'diff', '--cached', '--stat'))
+            current = summary.result()
+            push_branch = (pool.submit(push_target_ref, repo, current['branch'])
+                           if current['branch'] else None)
+            return {
+                'workspaceVersion': version.result(),
+                **current,
+                'pushBranch': (push_branch.result().removeprefix('refs/heads/') if push_branch else ''),
+                'status': status.result(),
+                'files': files[:MAX_FILES],
+                'truncated': len(files) > MAX_FILES,
+                'branches': branches.result(),
+                'remoteBranches': remote_branches_future.result(),
+                'remotes': remotes.result(),
+                'remoteUrls': remote_urls_future.result(),
+                'identity': identity.result(),
+                'stashCount': len(stashes.result()),
+                'stashes': stashes.result(),
+                'head': head.result(),
+                'detachedFrom': detached_future.result(),
+                'merging': merging.result(),
+                'history': history.result(),
+                'staged': staged.result(),
+                'tree': tree,
+            }
 
 
 def finish_patch(text, partial=False):
@@ -992,8 +1172,14 @@ def action(data):
         return scan_directories(data.get('path'))
     if op == 'codex_projects':
         return codex_projects()
+    if op == 'dsh_current':
+        session = data.get('session')
+        if not isinstance(session, str) or not DSH_SESSION_PATTERN.fullmatch(session):
+            raise ValueError('无效的 DSH 会话')
+        save_dsh_session(session)
+        return {'session': session}
     def follow():
-        agent = source if source in ('claude', 'codex') else foreground_agent()
+        agent = source if source in ('claude', 'codex', 'dsh') else foreground_agent()
         if agent == 'claude':
             return active_claude_project()
         if agent == 'codex':
@@ -1001,6 +1187,8 @@ def action(data):
                 return next((p for p in codex_projects() if p['id'] == explicit),
                             {'project': None, 'source': 'Codex', 'reason': 'invalid-project'})
             return active_codex_project()
+        if agent == 'dsh':
+            return active_dsh_project()
         if globals().get('DESKTOP_MODE') and not (ROOT / '.git').exists():
             return {'project': None, 'source': '本机', 'reason': 'no-foreground-agent'}
         fallback = Path(FALLBACK_ROOT).resolve() if Path(FALLBACK_ROOT).is_dir() else ROOT
@@ -1011,7 +1199,8 @@ def action(data):
         context = follow()
         if data.get('all'):
             context = {'project': None, 'all': True, 'source': context.get('source')}
-        return repo_listing(context, roots=data.get('scanRoots'), refresh=bool(data.get('refreshScan')))
+        return repo_listing(context, roots=data.get('scanRoots'), refresh=bool(data.get('refreshScan')),
+                            with_snapshot=bool(data.get('withSnapshot')))
     if op == 'watch_status':
         repo = data.get('repo')
         if repo not in REPOS:
@@ -2376,12 +2565,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Cache-Control', 'no-store')
+        if getattr(self, 'cors_origin', None):
+            self.send_header('Access-Control-Allow-Origin', self.cors_origin)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def valid_host(self):
         return self.headers.get('Host') in {f'{host}:{PORT}' for host in ('127.0.0.1', 'localhost')}
+
+    def valid_origin(self):
+        origin = self.headers.get('Origin')
+        return (not origin or origin == 'http://' + self.headers['Host']
+                or origin == 'dsh-app://app')
 
     def do_GET(self):
         path = self.path.partition('?')[0]
@@ -2406,9 +2602,11 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         if (not self.valid_host() or self.path != '/api' or
                 self.headers.get('X-Local-Git-Panel') != '1' or
-                (origin and origin != 'http://' + self.headers['Host'])):
+                not self.valid_origin()):
             self.reply(403, b'Forbidden')
             return
+        if origin == 'dsh-app://app':
+            self.cors_origin = origin
         try:
             size = int(self.headers.get('Content-Length', 0))
             if not 0 < size <= 200000:
@@ -2430,6 +2628,19 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, json.dumps({'data': result}, ensure_ascii=False).encode())
         except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
             self.reply(400, json.dumps({'error': str(exc)}, ensure_ascii=False).encode())
+
+    def do_OPTIONS(self):
+        origin = self.headers.get('Origin')
+        if (self.path != '/api' or not self.valid_host() or origin != 'dsh-app://app'):
+            self.reply(403, b'Forbidden')
+            return
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Origin', origin)
+        self.send_header('Access-Control-Allow-Headers', 'content-type, x-local-git-panel')
+        self.send_header('Access-Control-Allow-Methods', 'POST')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
 
 
 HOOK_SCRIPT = ROOT / 'ensure-launch-entry.py'

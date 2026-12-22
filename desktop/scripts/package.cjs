@@ -42,7 +42,7 @@ async function build() {
   fs.mkdirSync(runtime, { recursive: true })
   fs.mkdirSync(appSource, { recursive: true })
 
-  for (const name of ['server.py', 'setup_env.py', 'setup_node.py', 'setup.sh', 'setup.ps1', 'ensure-launch-entry.py', 'claude-session.swift']) {
+  for (const name of ['LICENSE', 'server.py', 'setup_env.py', 'setup_node.py', 'setup.sh', 'setup.ps1', 'ensure-launch-entry.py', 'claude-session.swift']) {
     fs.copyFileSync(path.join(root, name), path.join(runtime, name))
   }
   const web = path.join(runtime, 'web')
@@ -58,6 +58,7 @@ async function build() {
   for (const name of ['package.json', 'main.cjs', 'preload.cjs', 'startup.html', 'startup.css', 'startup.js']) {
     fs.copyFileSync(path.join(desktop, name), path.join(appSource, name))
   }
+  fs.copyFileSync(path.join(root, 'LICENSE'), path.join(appSource, 'LICENSE'))
   const { packager } = await import('@electron/packager')
   const output = await packager({
     dir: appSource,

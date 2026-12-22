@@ -25,8 +25,12 @@ const scopeText = computed(() => {
   if (s.all) return s.scanRoots?.length ? '全部仓库' : '尚未设置扫描范围，请点击「设置扫描范围」'
   if (s.source === '本机' && s.project) return '本机项目 · ' + s.name
   if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
-  if (s.reason === 'no-foreground-agent') return '请激活 Claude 或 Codex 窗口'
+  if (s.reason === 'no-foreground-agent') return '请激活 Claude、Codex 或 DeepSeek Harness 窗口'
   if (s.reason === 'permission') return '未获辅助功能权限，无法读取当前项目'
+  if (s.source === 'DSH') return ({
+    'no-session': '未找到 DeepSeek Harness 会话，请先在 DeepSeek Harness 中打开项目',
+    'unavailable': '无法读取 DeepSeek Harness 会话信息',
+  } as Record<string, string>)[s.reason || ''] || '暂时无法识别 DeepSeek Harness 当前会话'
   if (s.source === 'Codex') return ({
     'no-project': '当前 Codex 聊天没有关联本地项目或 Git 仓库',
     'invalid-project': '手选的 Codex 项目已不可用',

@@ -239,6 +239,131 @@ class GitOperations(unittest.TestCase):
         self.assertEqual(lock['packages']['']['version'], '1.2.4')
 
 
+class DshProjects(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='git-panel-dsh-')
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.project = root / 'project'
+        self.project.mkdir()
+        self.older = root / 'older'
+        self.older.mkdir()
+        self.dsh = root / '.dsh'
+        (self.dsh / 'storages' / 'session_projcache' / 'sessions').mkdir(parents=True)
+        (self.dsh / 'sessions').mkdir()
+        self.leveldb = root / 'leveldb'
+        self.leveldb.mkdir()
+        home = patch.object(server, 'DSH_HOME', self.dsh)
+        home.start()
+        self.addCleanup(home.stop)
+        storage = patch.object(server, 'dsh_local_storage_dirs', return_value=[self.leveldb])
+        storage.start()
+        self.addCleanup(storage.stop)
+        self.report = root / 'dsh-session.json'
+        report = patch.object(server, 'DSH_SESSION_FILE', self.report)
+        report.start()
+        self.addCleanup(report.stop)
+
+    def session(self, session_id, activity):
+        folder = self.dsh / 'sessions' / '--root--' / session_id
+        folder.mkdir(parents=True, exist_ok=True)
+        log = folder / 'session.v4.jsonl.zstd'
+        log.write_bytes(b'')
+        os.utime(log, (activity, activity))
+
+    def write_workspaces(self, entries):
+        tables = {}
+        for index, (title, path, sessions) in enumerate(entries):
+            tables[str(index)] = {'path': str(path), 'title': title,
+                                  'sessionIds': [session for session, _ in sessions]}
+            for session, activity in sessions:
+                self.session(session, activity)
+        (self.dsh / 'storages' / 'workspace.json').write_text(json.dumps({
+            'global': {'archivedSessionIds': []},
+            'tables': {'workspaces': tables},
+        }), encoding='utf-8')
+
+    def test_falls_back_to_most_recent_session(self):
+        self.write_workspaces([
+            ('项目', self.project, [('session-a1', 1000)]),
+            ('旧项目', self.older, [('session-b2', 2000)]),
+        ])
+        current = server.active_dsh_project()
+        self.assertEqual(current['project'], str(self.older.resolve()))
+        self.assertEqual(current['source'], 'DSH')
+        self.assertEqual(current['session'], 'session-b2')
+        context = server.action({'op': 'context', 'followSource': 'dsh'})
+        self.assertEqual(context['project'], str(self.older.resolve()))
+
+    def test_local_storage_current_session_wins(self):
+        self.write_workspaces([
+            ('项目', self.project, [('session-a1', 1000)]),
+            ('旧项目', self.older, [('session-b2', 2000)]),
+        ])
+        (self.leveldb / '000003.log').write_bytes(
+            b'_dsh-app://app\x00\x01dsh.sessions.current=\x01{"sessionId":"session-b2"}\x01'
+            b'_dsh-app://app\x00\x01dsh.sessions.current=\x01{"sessionId":"session-a1"}\x01')
+        self.assertEqual(server.dsh_current_session(), 'session-a1')
+        self.assertEqual(server.active_dsh_project()['project'], str(self.project.resolve()))
+
+    def test_projection_cache_supplies_unregistered_session(self):
+        (self.dsh / 'storages' / 'session_projcache' / 'sessions' / 'session-cached.json').write_text(
+            json.dumps({'version': 7, 'record': {
+                'identity': {'cwd': str(self.project), 'formatVersion': 4, 'createdAt': 1},
+                'rows': {},
+            }}), encoding='utf-8')
+        self.assertEqual(server.active_dsh_project()['project'], str(self.project.resolve()))
+
+    def test_missing_sessions_report_reasons(self):
+        self.assertEqual(server.active_dsh_project()['reason'], 'no-session')
+        with patch.object(server, 'DSH_HOME', self.dsh / 'missing'):
+            self.assertEqual(server.active_dsh_project()['reason'], 'unavailable')
+
+    def test_repos_request_can_include_selected_snapshot(self):
+        self.write_workspaces([('项目', self.project, [('session-a1', 1000)])])
+        options = {}
+
+        def listing(context, **kwargs):
+            options.update(kwargs)
+            return {'context': context, 'repos': [], 'snapshot': None}
+
+        with patch.object(server, 'repo_listing', side_effect=listing):
+            server.action({'op': 'repos', 'followSource': 'dsh', 'withSnapshot': True})
+        self.assertTrue(options['with_snapshot'])
+
+    def test_reported_session_is_immediate_but_stale_report_loses(self):
+        self.write_workspaces([
+            ('项目', self.project, [('session-a1', 1000)]),
+            ('旧项目', self.older, [('session-b2', 2000)]),
+        ])
+        log = self.leveldb / '000003.log'
+        log.write_bytes(b'dsh.sessions.current=\x01{"sessionId":"session-a1"}')
+        os.utime(log, (100, 100))
+        server.save_dsh_session('session-b2')
+        os.utime(self.report, (150, 150))
+        self.assertEqual(server.active_dsh_project()['project'], str(self.older.resolve()))
+        # A newer localStorage write (or a report left behind after uninstalling the
+        # plugin) must not keep following an old report forever.
+        os.utime(log, (200, 200))
+        self.assertEqual(server.active_dsh_project()['project'], str(self.project.resolve()))
+
+    def test_dsh_current_report_endpoint(self):
+        result = server.action({'op': 'dsh_current', 'session': 'session-a1'})
+        self.assertEqual(result, {'session': 'session-a1'})
+        self.assertEqual(json.loads(self.report.read_text(encoding='utf-8'))['session'], 'session-a1')
+        with self.assertRaises(ValueError):
+            server.action({'op': 'dsh_current', 'session': '../not-a-session'})
+
+    def test_foreground_agent_recognizes_dsh(self):
+        previous = server.last_foreground_agent
+        server.last_foreground_agent = None
+        self.addCleanup(setattr, server, 'last_foreground_agent', previous)
+        with patch.object(server, 'IS_WINDOWS', False), patch.object(
+            server.subprocess, 'check_output', return_value='dsh'
+        ):
+            self.assertEqual(server.foreground_agent(), 'dsh')
+
+
 class StartupChecks(unittest.TestCase):
     def test_node_compatibility(self):
         for value in ('v20.19.0', 'v22.12.0', 'v24.0.0'):

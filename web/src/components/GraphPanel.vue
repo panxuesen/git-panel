@@ -44,7 +44,7 @@ function onEnter(e: MouseEvent, hash: string) { scheduleTip(e.currentTarget as H
 function alignCommitFiles() {
   for (const list of box.value?.querySelectorAll<HTMLElement>('.c-files') || []) {
     const row = list.previousElementSibling
-    const title = row?.querySelector('.g-title')
+    const title = row?.querySelector('.g-title-cell')
     if (!row || !title) continue
     const offset = title.getBoundingClientRect().left - row.getBoundingClientRect().left
     list.style.setProperty('--indent', Math.max(offset, 14) + 'px')
@@ -77,13 +77,17 @@ defineExpose({ alignCommitFiles })
             </svg>
           </span>
           <span v-if="detached && isHeadCommit(g.commit)" class="ref ref-current ref-viewing">查看中</span>
-          <span class="g-title">{{ g.commit.title }}</span>
-          <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
-                  :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
-          <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
-                  :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)" @keydown.enter.stop>回滚</button>
-          <button class="mini g-roll g-reset" title="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
-                  :disabled="app.busy || detached" @click.stop="resetHard(g.commit)" @keydown.enter.stop>重置到此版本</button>
+          <span class="g-title-cell">
+            <span class="g-title">{{ g.commit.title }}</span>
+            <span class="g-actions">
+              <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
+                      :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
+              <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
+                      :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)" @keydown.enter.stop>回滚</button>
+              <button class="mini g-roll g-reset" title="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
+                      :disabled="app.busy || detached" @click.stop="resetHard(g.commit)" @keydown.enter.stop>重置到此版本</button>
+            </span>
+          </span>
           <span v-if="refsOf(g).length" class="refs" :style="{ '--lane': g.color }">
             <span v-for="it in refsOf(g).slice(0, 2)" :key="it.name" class="ref" :class="{ 'ref-current': it.current, 'ref-tag': it.tag }" :title="it.title">
               <svg v-if="it.tag || it.remoteOnly" class="ref-ico" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">

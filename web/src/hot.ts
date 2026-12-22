@@ -1,5 +1,5 @@
 /* Background loops started once the page is up:
-   - follow the project of the foreground Claude / Codex window (watch_project long-poll);
+   - follow the project of the foreground Claude / Codex / DeepSeek Harness window (watch_project long-poll);
    - hot reload (热更新): the server reports the built page's mtime and its own start time. When
      the page was rebuilt, or the server restarted after server.py changed, the page reloads
      itself, but only while idle: no task running, no dialog or dropdown open, nothing being

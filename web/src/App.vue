@@ -64,7 +64,7 @@ onMounted(() => {
   <header>
     <h1>Git 工作台</h1><span class="spacer"></span>
     <select id="follow-source" v-model="app.followSource" aria-label="项目来源" class="mini" :disabled="app.busy" @change="onFollowSource">
-      <option value="auto">{{ followLabel() }}</option><option value="claude">Claude</option><option value="codex">Codex</option>
+      <option value="auto">{{ followLabel() }}</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="dsh">DeepSeek Harness</option>
     </select>
     <select v-show="app.followSource === 'codex' && app.scope?.source === 'Codex'" id="codex-project" v-model="app.codexProject"
             aria-label="Codex 项目跟随方式" class="mini" :disabled="app.busy" @change="onCodexProject">

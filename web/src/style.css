@@ -166,16 +166,18 @@ section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 
 .graph-rail-fill{position:absolute;left:4px;top:0;bottom:0}
 .graph-rail-fill .graph-fill{height:100%;width:100%}
 /* commit row: [graph] title ........ [labels] author */
-/* Branch labels show their full name: the title gives up its space first (it shrinks much
-   faster), and a label only truncates once the title is down to its minimum width. */
-.g-title{flex:1 100 auto;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Branch labels show their full name: the title gives up its space first. Hover actions float
+   over the title's right edge, so they never move labels, author or date columns. */
+.g-title-cell{position:relative;flex:1 100 auto;min-width:3em;align-self:stretch;display:flex;align-items:center;overflow:visible}
+.g-title{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .g-author{flex:none;color:var(--muted);font-size:11.5px;white-space:nowrap;min-width:3em;text-align:right}
 /* fixed width so the dates line up in a column on the right */
 .g-branch{flex:0 0 auto;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--lane,#5aa9ff) 75%,var(--muted));font:11px var(--mono);opacity:.9}
 .g-date{flex:none;width:11ch;color:var(--muted);font:11px var(--mono);white-space:nowrap;text-align:right;opacity:.85}
-/* 回滚 button: takes its space always (so columns stay aligned) but shows on row hover/focus */
-.g-roll{flex:none;padding:0 6px;height:17px;line-height:15px;visibility:hidden}
-.graph-row:hover .g-roll,.graph-row:focus-within .g-roll,.graph-row:focus .g-roll{visibility:visible}
+/* Commit actions float above the title at its right boundary instead of consuming row width. */
+.g-actions{position:absolute;z-index:4;right:0;top:50%;display:flex;gap:3px;padding:2px 3px;border:1px solid #52666f;border-radius:6px;background:linear-gradient(180deg,#304149,#26353b);box-shadow:0 5px 14px #0009;opacity:0;visibility:hidden;transform:translateY(-50%);transition:opacity .1s}
+.g-roll{flex:none;padding:0 6px;height:19px;line-height:17px;visibility:inherit;background:#26353b}
+.graph-row:hover .g-actions,.graph-row:focus-within .g-actions,.graph-row:focus .g-actions{opacity:1;visibility:visible}
 .g-roll:disabled{opacity:.4}
 .g-reset{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
 .ref-viewing{--c:var(--amber);flex:none}

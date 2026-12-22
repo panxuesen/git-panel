@@ -38,6 +38,7 @@ if CommandLine.arguments.contains("--foreground-agent") {
     switch NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
     case "com.openai.codex": print("codex")
     case "com.anthropic.claudefordesktop": print("claude")
+    case "com.deepseek.dsh": print("dsh")
     default: break
     }
     exit(0)

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Git Panel link",
+    "description": "Reports the selected session to Git Panel at 127.0.0.1:4368 so switching sessions updates the panel immediately.",
+    "detail": "docs/DETAIL.md"
+  }
+}

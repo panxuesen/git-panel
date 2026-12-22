@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Git Panel 联动",
+    "description": "把选中的会话立即告知 127.0.0.1:4368 的 Git Panel，切换会话后工作台马上跟随当前项目。",
+    "detail": "docs/DETAIL.md"
+  }
+}

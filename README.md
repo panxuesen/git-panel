@@ -1,6 +1,6 @@
 # git-panel
 
-本地 Git 工作台：一个运行在 `127.0.0.1:4368` 的网页面板，自动跟随 Claude 桌面端（或 Codex）当前会话所在的项目，在浏览器里完成常用 Git 操作。
+本地 Git 工作台：一个运行在 `127.0.0.1:4368` 的网页面板，自动跟随 Claude 桌面端、Codex 或 DeepSeek Harness 当前会话所在的项目，在浏览器里完成常用 Git 操作。
 
 ## 功能
 
@@ -13,12 +13,19 @@
 - 提交、推送、切换分支、回滚、合并、放弃更改和升级版本号等操作点击后直接执行；配置表单用于填写必需信息
 - 初始化 Git 仓库并设置远端 origin
 - 重新构建页面或修改 `server.py` 后自动热更新
+- 工作台卡片支持拖拽排序、上下组合，并可从任意列左右边缘继续拆分新列
+
+## 开源协议
+
+Git Panel 使用 [MIT License](LICENSE) 开源。你可以使用、复制、修改、合并、发布和分发本项目，但须在副本或主要部分中保留原版权声明和许可声明。本项目按“原样”提供，不附带任何明示或暗示担保。
+
+项目使用的 Vue、Vite、Electron 等第三方组件各自遵循其原有协议；桌面发布包中的 Electron 许可证文件由打包工具一并保留。
 
 ## 桌面应用
 
 Git Panel 提供独立的桌面窗口。打开 macOS 的 `Git Panel.app` 或 Windows 便携版目录中的 `Git Panel.exe` 后，应用会自动检测运行环境、补齐缺失依赖并启动本地服务。首次安装期间可以查看启动日志，安装失败时点击「重新检测并启动」。系统权限或安装窗口仍需按操作系统提示确认。
 
-桌面应用内置已经构建好的前端，使用时无需安装 Node.js 或 npm。已运行的 Git Panel 服务会直接复用，默认端口被其他程序占用时自动选择可用端口；关闭桌面窗口后，服务可继续供 Claude/Codex 使用。
+桌面应用内置已经构建好的前端，使用时无需安装 Node.js 或 npm。已运行的 Git Panel 服务会直接复用，默认端口被其他程序占用时自动选择可用端口；关闭桌面窗口后，服务可继续供 Claude/Codex/DeepSeek Harness 使用。
 
 ### 从源码打包
 
@@ -93,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 | Git | 2.38+（合并冲突预检需要较新的 Git） |
 | Python | 3.9+，运行后端；仅使用标准库，无需 pip 安装第三方包 |
 | Node.js / npm | Node.js 20.19.0 至 20.x 最新版，或 22.12+，构建前端 |
-| macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex 当前会话时使用 |
+| macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex / DeepSeek Harness 当前会话时使用 |
 | AI API Key | 仅使用 AI 生成提交说明时需要（免密接口可留空） |
 
 无需安装 Kiro Proxy、Docker、MySQL 或 Redis。
@@ -139,6 +146,7 @@ py -3 server.py --port 4368
 - **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
 - **AI API**：推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
 - **Claude Code 入口**：首次启动服务时，如果检测到 Claude Code 已安装，会自动注册 SessionStart 钩子，便于在桌面端打开 Git Panel。
+- **DeepSeek Harness（DSH）**：项目来源选「DeepSeek Harness」即可跟随当前 DSH 会话的项目；macOS 上保持「自动识别」并把 DSH 切到前台也会自动跟随。会话与项目从 `$DSH_HOME`（默认 `~/.dsh`）读取。
 
 常用参数：
 
@@ -154,6 +162,12 @@ py -3 server.py --port 4368
 ## 在 Claude 桌面端里打开
 
 服务启动时会把 `ensure-launch-entry.py` 注册为 Claude Code 的 SessionStart 钩子。每次会话开始，它会往项目的 `.claude/launch.json` 里加一条"Git 工作台"入口（指向 `http://127.0.0.1:4368`），这样在 Claude 桌面端的预览面板里就能直接打开面板。已有的入口不会被修改。
+
+## 在 DeepSeek Harness 中打开
+
+在浏览器中打开 <http://127.0.0.1:4368/>，将项目来源切换为「DeepSeek Harness」即可跟随当前 DSH 会话所在的项目。面板读取 `~/.dsh/storages/workspace.json`、会话投影缓存和 DSH 桌面端的当前会话选择；当前会话没有记录项目时，会退回最近活跃的会话。macOS 的「自动识别」也会在 DSH 窗口处于前台时选择它。
+
+DSH 把当前会话选择保存在页面 localStorage 里，而 Chromium 约 5 秒后才会把它写入磁盘，所以直接读磁盘会在切换会话时慢几秒。项目附带了一个 DSH 客户端插件 [`dsh-plugin/`](dsh-plugin/)：在 DSH 的「插件 → 添加插件」里选择这个目录安装后，页面内会立即把当前会话告知 Git Panel，切换项目随之立刻生效。插件默认连接 `127.0.0.1:4368`；不安装插件仍可使用，只是要等磁盘刷新。
 
 ## 回归检查
 
@@ -174,6 +188,7 @@ cd web && npm run dev
 | 文件 | 作用 |
 | --- | --- |
 | `Start-MacOS.command` / `Start-Windows.cmd` | 双击初始化并启动服务 |
+| `LICENSE` | 项目 MIT 开源协议全文 |
 | `setup.sh` / `setup.ps1` | macOS / Windows 一键环境检测和初始化入口 |
 | `setup_env.py` | 公共初始化逻辑，检测依赖、构建前端、首次配置及桌面服务启动 |
 | `desktop/` | Electron 桌面应用、启动界面与跨平台打包脚本 |
@@ -185,5 +200,6 @@ cd web && npm run dev
 | `web/src/store.ts` | 共享状态、`call()` 和忙碌状态 |
 | `web/src/hot.ts` | 跟随前台项目、热更新和刷新后恢复视图 |
 | `web/src/lib/` | 语法高亮、补丁解析、提交图布局、格式化 |
-| `claude-session.swift` | 读取 Claude 桌面端当前会话 ID、前台应用的辅助程序 |
+| `claude-session.swift` | 读取 Claude 桌面端当前会话 ID、识别 Claude / Codex / DeepSeek Harness 前台应用的辅助程序 |
 | `ensure-launch-entry.py` | Claude Code SessionStart 钩子，写入 `.claude/launch.json` 入口 |
+| `dsh-plugin/` | DeepSeek Harness 客户端插件：立即上报当前会话，切换项目不用等待 localStorage 落盘 |

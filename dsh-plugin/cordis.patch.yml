@@ -1,0 +1,3 @@
+- insert:
+    - id: git-panel-link
+      name: '@local/git-panel-link'

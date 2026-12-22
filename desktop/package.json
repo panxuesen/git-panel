@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Git Panel desktop application",
+  "license": "MIT",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",

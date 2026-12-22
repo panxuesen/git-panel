@@ -1001,6 +1001,8 @@ def action(data):
                 return next((p for p in codex_projects() if p['id'] == explicit),
                             {'project': None, 'source': 'Codex', 'reason': 'invalid-project'})
             return active_codex_project()
+        if globals().get('DESKTOP_MODE') and not (ROOT / '.git').exists():
+            return {'project': None, 'source': '本机', 'reason': 'no-foreground-agent'}
         fallback = Path(FALLBACK_ROOT).resolve() if Path(FALLBACK_ROOT).is_dir() else ROOT
         return {'project': str(fallback), 'name': fallback.name, 'source': '本机', 'manual': True}
     if op == 'context':
@@ -1781,11 +1783,16 @@ def repo_push(repo, data=None):
 
 def bump_version(repo):
     """升级版本号: read package.json "version" on the 10 most recently updated branches,
-    take the highest, add 1 to its last number and write it to the working tree's
-    package.json. The change is left uncommitted."""
-    package = Path(repo, 'package.json')
+    take the highest, add 1 to its last number and write it to the working tree. For a
+    desktop-only project, desktop/package.json and its package-lock.json are kept in sync.
+    The change is left uncommitted."""
+    relative_package = 'package.json'
+    package = Path(repo, relative_package)
     if not package.is_file():
-        raise ValueError('仓库根目录没有 package.json，找不到项目版本号')
+        relative_package = 'desktop/package.json'
+        package = Path(repo, relative_package)
+    if not package.is_file():
+        raise ValueError('仓库根目录或 desktop 目录没有 package.json，找不到项目版本号')
     if git(repo, 'remote').split():
         git(repo, 'fetch', '--all', '--prune', limit=180)
     refs = [('refs/remotes/' + b['name'], b['name']) for b in remote_branches(repo)]
@@ -1794,7 +1801,7 @@ def bump_version(repo):
     checked = []
     for ref, name in refs[:10]:
         try:
-            value = json.loads(git(repo, 'show', f'{ref}:package.json')).get('version')
+            value = json.loads(git(repo, 'show', f'{ref}:{relative_package}')).get('version')
         except (ValueError, AttributeError):
             continue
         if isinstance(value, str) and VERSION_RE.match(value):
@@ -1813,9 +1820,17 @@ def bump_version(repo):
         if json.loads(new_text).get('version') != new:
             raise ValueError('写入版本号失败，package.json 未改动')
         write_atomic(package, new_text)
+        lock = package.with_name('package-lock.json')
+        if relative_package == 'desktop/package.json' and lock.is_file():
+            lock_data = json.loads(lock.read_text(encoding='utf-8'))
+            lock_data['version'] = new
+            root_package = lock_data.get('packages', {}).get('')
+            if isinstance(root_package, dict):
+                root_package['version'] = new
+            write_atomic(lock, json.dumps(lock_data, ensure_ascii=False, indent=2) + '\n')
     result = snapshot(repo)
     result['bumped'] = {'from': current, 'to': new, 'latest': latest['version'],
-                        'source': latest['branch'], 'checked': checked}
+                        'source': latest['branch'], 'checked': checked, 'file': relative_package}
     return result
 
 
@@ -2549,6 +2564,7 @@ def watch_and_reload(server):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=4368)
+    parser.add_argument('--desktop', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--root', action='append', type=Path)
     parser.add_argument('--no-claude-hook', action='store_true',
                         help='不自动在 Claude Code 设置里注册 launch 钩子')
@@ -2556,6 +2572,7 @@ if __name__ == '__main__':
                         help='关闭热更新（不监视页面构建产物 / server.py 的改动）')
     args = parser.parse_args()
     PORT = args.port
+    DESKTOP_MODE = args.desktop
     ROOTS = args.root or []
     FALLBACK_ROOT = args.root[0] if args.root else ROOT
     if not args.no_claude_hook and PORT == 4368:

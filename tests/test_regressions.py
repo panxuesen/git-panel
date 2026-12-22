@@ -222,6 +222,22 @@ class GitOperations(unittest.TestCase):
         result = server.bump_version(str(self.repo))
         self.assertEqual(result['bumped']['to'], '1.2.4')
 
+    def test_bump_desktop_version_updates_lockfile(self):
+        desktop = self.repo / 'desktop'
+        desktop.mkdir()
+        (desktop / 'package.json').write_text('{\n  "version": "1.2.3"\n}\n', encoding='utf-8')
+        (desktop / 'package-lock.json').write_text(json.dumps({
+            'name': 'desktop', 'version': '1.2.3',
+            'packages': {'': {'name': 'desktop', 'version': '1.2.3'}},
+        }), encoding='utf-8')
+        result = server.bump_version(str(self.repo))
+        self.assertEqual(result['bumped']['to'], '1.2.4')
+        self.assertEqual(result['bumped']['file'], 'desktop/package.json')
+        self.assertEqual(json.loads((desktop / 'package.json').read_text())['version'], '1.2.4')
+        lock = json.loads((desktop / 'package-lock.json').read_text())
+        self.assertEqual(lock['version'], '1.2.4')
+        self.assertEqual(lock['packages']['']['version'], '1.2.4')
+
 
 class StartupChecks(unittest.TestCase):
     def test_node_compatibility(self):
@@ -268,6 +284,41 @@ class StartupChecks(unittest.TestCase):
                 repaired = setup_node.download_node()
             self.assertTrue((repaired / 'node.exe').is_file())
             self.assertNotEqual(repaired, cache / name)
+
+    def test_packaged_frontend_accepts_relative_asset_paths(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(setup_env, 'WEB', Path(directory)):
+            dist = Path(directory) / 'dist'
+            assets = dist / 'assets'
+            assets.mkdir(parents=True)
+            (dist / 'index.html').write_text('<script src="./assets/index.js"></script><link href="./assets/index.css">')
+            (assets / 'index.js').touch()
+            self.assertFalse(setup_env.desktop_frontend_ready())
+            (assets / 'index.css').touch()
+            self.assertTrue(setup_env.desktop_frontend_ready())
+
+    def test_desktop_reuses_existing_git_panel(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(setup_env, 'ROOT', Path(directory)), patch.object(
+            setup_env, 'desktop_service_ready', return_value=True
+        ), patch.object(setup_env.subprocess, 'Popen') as launch:
+            setup_env.start_desktop_service()
+            launch.assert_not_called()
+            self.assertEqual((Path(directory) / '.desktop-port').read_text(), '4368')
+
+    def test_desktop_avoids_unrelated_port_listener(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(setup_env, 'ROOT', Path(directory)), patch.object(
+            setup_env, 'desktop_service_ready', return_value=False
+        ), patch.object(setup_env, 'port_open', return_value=True), patch.object(
+            setup_env, 'release_port'
+        ) as release, patch.object(setup_env.subprocess, 'Popen') as launch, patch.object(
+            setup_env, 'wait_for_service'
+        ) as wait:
+            setup_env.start_desktop_service()
+            release.assert_not_called()
+            port = int((Path(directory) / '.desktop-port').read_text())
+            self.assertNotEqual(port, 4368)
+            self.assertIn('--desktop', launch.call_args.args[0])
+            self.assertIn(str(port), launch.call_args.args[0])
+            wait.assert_called_once()
 
     def test_windows_netstat_fallback(self):
         output = ('  TCP    127.0.0.1:4368  0.0.0.0:0  LISTENING  42\n'

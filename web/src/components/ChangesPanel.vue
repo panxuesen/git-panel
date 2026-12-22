@@ -48,6 +48,7 @@ const left = computed(() => conflicts.value.length)
 <template>
   <section class="changes" data-panel="changes" :data-collapsed="open ? undefined : ''">
     <div class="head">
+      <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>更改</button>
       <span id="file-count" class="count">{{ s?.files.length || '' }}</span>
       <span id="changes-tools" class="push row-actions" style="opacity:1">

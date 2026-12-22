@@ -107,12 +107,22 @@ def fetch(url, destination=None):
                 if destination is None:
                     return response.read()
                 digest = hashlib.sha256()
+                expected_size = int(response.headers.get('Content-Length') or 0)
+                received = 0
+                last_progress = -1
                 with destination.open('wb') as stream:
                     for chunk in iter(lambda: response.read(1024 * 1024), b''):
                         stream.write(chunk)
                         digest.update(chunk)
-                expected_size = response.headers.get('Content-Length')
-                if expected_size and destination.stat().st_size != int(expected_size):
+                        received += len(chunk)
+                        if expected_size:
+                            progress = min(90, 20 + int(received / expected_size * 70))
+                            if progress >= last_progress + 2:
+                                payload = {'id': 'node', 'label': 'Node.js / npm', 'status': 'running',
+                                           'progress': progress, 'detail': f'下载 {received * 100 // expected_size}%'}
+                                print('GIT_PANEL_PROGRESS ' + __import__('json').dumps(payload, ensure_ascii=False), flush=True)
+                                last_progress = progress
+                if expected_size and destination.stat().st_size != expected_size:
                     raise RuntimeError('下载文件不完整')
                 return digest.hexdigest()
         except (OSError, http.client.HTTPException, RuntimeError) as exc:

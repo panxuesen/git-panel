@@ -1,0 +1,19 @@
+{
+  "name": "git-panel-desktop",
+  "productName": "Git Panel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Git Panel desktop application",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "node scripts/package.cjs",
+    "package:mac": "node scripts/package.cjs --platform=darwin",
+    "package:windows": "node scripts/package.cjs --platform=win32 --arch=x64"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  },
+  "author": "Git Panel"
+}

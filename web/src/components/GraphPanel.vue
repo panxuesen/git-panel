@@ -60,6 +60,7 @@ defineExpose({ alignCommitFiles })
 <template>
   <section class="graph-box" data-panel="graph" :data-collapsed="open ? undefined : ''">
     <div class="head">
+      <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>提交图</button>
       <small class="push hint-text">点击提交展开文件，悬停看详情</small>
     </div>

@@ -14,6 +14,35 @@
 - 初始化 Git 仓库并设置远端 origin
 - 重新构建页面或修改 `server.py` 后自动热更新
 
+## 桌面应用
+
+Git Panel 提供独立的桌面窗口。打开 macOS 的 `Git Panel.app` 或 Windows 便携版目录中的 `Git Panel.exe` 后，应用会自动检测运行环境、补齐缺失依赖并启动本地服务。首次安装期间可以查看启动日志，安装失败时点击「重新检测并启动」。系统权限或安装窗口仍需按操作系统提示确认。
+
+桌面应用内置已经构建好的前端，使用时无需安装 Node.js 或 npm。已运行的 Git Panel 服务会直接复用，默认端口被其他程序占用时自动选择可用端口；关闭桌面窗口后，服务可继续供 Claude/Codex 使用。
+
+### 从源码打包
+
+在项目根目录执行：
+
+```bash
+cd desktop
+npm install
+npm run package:mac
+npm run package:windows
+```
+
+打包输出位于 `desktop/dist/`。macOS 默认使用当前机器架构，Windows 默认生成 x64 便携应用，整个输出目录需要一起分发。也可以执行 `npm run package -- --platform=darwin --arch=x64` 等命令指定打包架构。在开发环境运行 `npm start` 可打开桌面窗口，复用项目里的启动脚本。
+
+### 发布 GitHub Release
+
+正式版本由桌面端版本号触发。点击界面的「升级版本号」会更新 `desktop/package.json` 并同步 `desktop/package-lock.json`；提交并推送到 `master` 后，GitHub Actions 会自动创建同版本标签（例如 `v1.0.1`）。也可以手动设置这两个文件为相同版本并推送同版本标签：
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+GitHub Actions 会分别构建 macOS arm64、macOS x64 和 Windows x64 安装包，并在 [Releases](https://github.com/panxuesen/git-panel/releases) 创建对应版本。每个 Release 的更新日志由 GitHub 根据上一个版本标签到当前标签之间的提交和合并请求自动生成。标签版本与 `desktop/package.json` 不一致时，发布会停止，避免安装包与 Release 版本不一致。仓库需允许 GitHub Actions 使用 `contents: write` 权限；如果组织策略禁止写入，需由仓库管理员开放该权限。
+
 ## 首次安装
 
 Git Panel 支持 macOS 和 Windows。首次克隆仓库后，直接双击项目根目录中对应系统的文件即可检测环境、初始化并启动服务：
@@ -146,7 +175,8 @@ cd web && npm run dev
 | --- | --- |
 | `Start-MacOS.command` / `Start-Windows.cmd` | 双击初始化并启动服务 |
 | `setup.sh` / `setup.ps1` | macOS / Windows 一键环境检测和初始化入口 |
-| `setup_env.py` | 公共初始化逻辑，检测依赖、构建前端及首次配置 |
+| `setup_env.py` | 公共初始化逻辑，检测依赖、构建前端、首次配置及桌面服务启动 |
+| `desktop/` | Electron 桌面应用、启动界面与跨平台打包脚本 |
 | `setup_node.py` | 自动查找、切换或下载兼容 Node.js 版本 |
 | `server.py` | HTTP 服务和全部 Git 操作，提供 `web/dist` 里的页面 |
 | `web/src/App.vue` | 页面布局和顶栏 |

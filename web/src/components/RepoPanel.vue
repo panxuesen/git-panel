@@ -194,6 +194,7 @@ function openMore(r: Repo, e: MouseEvent) {
 <template>
   <section class="repo-panel" data-panel="repo" :data-collapsed="open ? undefined : ''">
     <div class="head repo-head">
+      <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>仓库</button>
       <span id="repo-batch" class="repo-batch push">
         <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini"

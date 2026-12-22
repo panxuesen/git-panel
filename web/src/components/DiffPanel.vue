@@ -8,8 +8,10 @@ import { parsePatch } from '../lib/patch'
 import { painter } from '../lib/syntax'
 import { splitTable, unifiedTable } from '../lib/diffTable'
 import { app, call, graphBranch } from '../store'
+import { usePanel } from '../ui/panel'
 import ConflictEditor from './ConflictEditor.vue'
 
+const { open, toggle } = usePanel('diff')
 const view = ref<HTMLElement>()
 const map = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -170,7 +172,7 @@ function paintMap() {
   }
   placeThumb()
 }
-function drawMap() { marks = hasTable.value ? collectMarks() : []; paintMap() }
+function drawMap() { if (!open.value) return; marks = hasTable.value ? collectMarks() : []; paintMap() }
 let frame = 0
 function redrawSoon() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; drawMap() }) }
 
@@ -211,6 +213,7 @@ watch(body, async (now, before) => {
 // Line wrapping changes row heights when the panel width changes, so re-measure on resize.
 // Measuring touches every row, so during a column drag it waits until the drag ends.
 const ro = new ResizeObserver(() => { if (colDrag.active) placeThumb(); else redrawSoon() })
+watch(open, expanded => { if (expanded) nextTick(redrawSoon); else hideBlame() })
 const offDragEnd = onColDragEnd(redrawSoon)
 onBeforeUnmount(offDragEnd)
 onMounted(() => {
@@ -223,9 +226,14 @@ defineExpose({ redrawSoon })
 </script>
 
 <template>
-  <section id="diff-panel" class="diff-panel">
+  <section id="diff-panel" class="diff-panel" data-panel="diff" :data-collapsed="open ? undefined : ''">
     <div class="head">
-      <span id="diff-title" :title="d?.title">{{ d?.title || '差异' }}</span><span id="diff-sub">{{ sub }}</span>
+      <slot name="grip" />
+      <button class="ptoggle diff-toggle" :aria-expanded="open" :title="open ? '收起差异' : '展开差异'" @click.stop="toggle">
+        <span class="caret" aria-hidden="true">▾</span>
+        <span id="diff-title" :title="d?.title">{{ d?.title || '差异' }}</span>
+      </button>
+      <span id="diff-sub" :title="sub">{{ sub }}</span>
       <div v-if="!d?.fileView" class="seg push" role="group" aria-label="差异视图">
         <button id="mode-split" :aria-pressed="app.diffMode === 'split'" @click="setDiffMode('split')">并排</button>
         <button id="mode-unified" :aria-pressed="app.diffMode === 'unified'" @click="setDiffMode('unified')">合并</button>

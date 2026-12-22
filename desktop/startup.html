@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';">
+  <title>Git Panel · 启动</title>
+  <link rel="stylesheet" href="startup.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="app-icon" aria-hidden="true">
+        <svg viewBox="0 0 40 40"><path d="M12 9v22m16-20v6c0 6-7 6-16 6" stroke="currentColor" fill="none" stroke-width="3" stroke-linecap="round"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="31" r="3.5"/><circle cx="28" cy="11" r="3.5"/></svg>
+      </div>
+      <div>
+        <h1>Git Panel</h1>
+        <p>Git 工作台</p>
+      </div>
+    </header>
+    <div class="status" role="status">
+      <span id="spinner" class="spinner" aria-hidden="true"></span>
+      <span id="message">正在检查运行环境…</span>
+      <strong id="progress-label">0%</strong>
+    </div>
+    <div class="overall-progress" aria-hidden="true"><i id="overall-bar"></i></div>
+    <ol id="steps" class="steps" aria-label="环境检测进度"></ol>
+    <details class="logs">
+      <summary class="log-header"><span>启动日志</span><button id="open-log" type="button">打开日志目录</button></summary>
+      <pre id="log" aria-live="off">等待环境检测程序…</pre>
+    </details>
+    <div class="actions">
+      <button id="retry" hidden>重新检测并启动</button>
+    </div>
+  </main>
+  <script src="startup.js"></script>
+</body>
+</html>

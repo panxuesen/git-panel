@@ -150,6 +150,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
 <template>
   <section class="commit-box" data-panel="commit" :data-collapsed="open ? undefined : ''">
     <div class="head branch-bar">
+      <slot name="grip" />
       <button class="ptoggle b-toggle" :aria-expanded="open" title="展开或收起提交与拉取推送" @click.stop="toggle">
         <span class="caret" aria-hidden="true">▾</span><span id="b-repo" class="b-repo" :title="s?.path">{{ s ? baseName(s.path) : '' }}</span>
       </button>
@@ -212,7 +213,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
               @click.stop="onPullFrom">拉取自<span class="dd-caret" aria-hidden="true"></span></button>
       <button id="bump" :class="{ loading: !!s && app.repoTasks.get(s.path) === 'bump' }"
               :disabled="busy || !s || app.repoTasks.has(s.path)"
-              title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里 package.json 的 version，取最大的版本把最后一位加 1，写入工作区的 package.json（不提交）"
+              title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里根目录或 desktop/package.json 的 version，取最大的版本把最后一位加 1，并同步对应 lockfile（不提交）"
               @click="onBump">升级版本号</button>
       <button id="stash" :disabled="busy || !s?.files.length || s.files.some(isConflict)"
               title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净" @click="stash">储藏</button>

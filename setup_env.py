@@ -20,6 +20,12 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 
 
+def report_progress(step, label, status, progress, detail=''):
+    """Emit one machine-readable startup update while keeping normal logs readable."""
+    payload = {'id': step, 'label': label, 'status': status, 'progress': progress, 'detail': detail}
+    print('GIT_PANEL_PROGRESS ' + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
 def run(*args, cwd=ROOT, check=True):
     return subprocess.run(args, cwd=cwd, check=check)
 
@@ -33,33 +39,46 @@ def prepare_frontend():
     npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
     if not npm:
         raise RuntimeError('未检测到 npm')
-    # npm ls validates installed dependency ranges; different compatible versions are reused.
+    # node_modules is presented as one dependency installation step. npm does not
+    # provide stable per-package percentages across platforms, so intermediate
+    # activity keeps this single progress bar moving until validation completes.
     installed = WEB / 'node_modules'
+    report_progress('dependencies', '前端依赖（node_modules）', 'running', 10, '正在检查依赖')
     if not installed.is_dir():
+        report_progress('dependencies', '前端依赖（node_modules）', 'running', 25, '按锁文件安装')
         print('按锁文件安装前端依赖…', flush=True)
-        run(npm, 'ci', '--include=dev', '--include=optional', cwd=WEB)
+        run(npm, 'ci', '--include=dev', '--include=optional', '--no-audit', '--progress=false', cwd=WEB)
     elif subprocess.run([npm, 'ls', '--all', '--include=dev'], cwd=WEB, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        report_progress('dependencies', '前端依赖（node_modules）', 'running', 35, '补齐缺失或不兼容依赖')
         print('补齐缺失或不兼容的前端依赖…', flush=True)
-        run(npm, 'install', '--include=dev', '--include=optional', cwd=WEB)
+        run(npm, 'install', '--include=dev', '--include=optional', '--no-audit', '--progress=false', cwd=WEB)
     else:
         print('前端依赖已可用，跳过安装。', flush=True)
+    report_progress('dependencies', '前端依赖（node_modules）', 'running', 80, '验证原生模块')
     native = subprocess.run(['node', '--input-type=module', '-e',
                              "await import('rolldown'); await import('lightningcss')"],
                             cwd=WEB, capture_output=True, text=True, errors='replace')
     if native.returncode:
+        report_progress('dependencies', '前端依赖（node_modules）', 'running', 45, '修复原生模块')
         print('前端原生模块与当前系统或 Node.js 不兼容，按锁文件修复依赖…', flush=True)
-        run(npm, 'ci', '--include=dev', '--include=optional', cwd=WEB)
+        run(npm, 'ci', '--include=dev', '--include=optional', '--no-audit', '--progress=false', cwd=WEB)
+    report_progress('dependencies', '前端依赖（node_modules）', 'done', 100, '依赖可用')
+    report_progress('frontend', '前端页面', 'running', 15, '正在构建')
     print('构建前端…', flush=True)
     run(npm, 'run', 'build', cwd=WEB)
+    report_progress('frontend', '前端页面', 'done', 100, '构建完成')
 
 
 def prepare_helper():
     if sys.platform != 'darwin':
+        report_progress('helper', '系统辅助程序', 'skipped', 100, 'Windows 无需安装')
         print('Windows：跳过 macOS Swift 辅助程序；可通过“查看全部仓库”使用 Git 面板。')
         return
+    report_progress('helper', '系统辅助程序', 'running', 20, '正在检测')
     source = ROOT / 'claude-session.swift'
     helper = ROOT / 'claude-session'
-    if helper.is_file() and helper.stat().st_mtime >= source.stat().st_mtime:
+    packaged = os.environ.get('GIT_PANEL_PACKAGED') == '1'
+    if helper.is_file() and (packaged or helper.stat().st_mtime >= source.stat().st_mtime):
         try:
             if subprocess.run([str(helper), '--foreground-agent'], stdout=subprocess.DEVNULL, check=False).returncode == 0:
                 print('Swift 辅助程序已可用，跳过编译。')
@@ -72,6 +91,7 @@ def prepare_helper():
         run('swiftc', '-O', str(source), '-o', str(helper))
     if output(str(helper)) == 'permission':
         print('待授权：系统设置 → 隐私与安全性 → 辅助功能，允许实际运行 Git Panel 的程序访问。')
+    report_progress('helper', '系统辅助程序', 'done', 100, '可用')
 
 
 def prepare_git():
@@ -272,23 +292,106 @@ def start_service(port=4368):
     return process
 
 
+def desktop_service_ready(port):
+    try:
+        request = urllib.request.Request(
+            f'http://127.0.0.1:{port}/api', data=b'{"op":"version"}',
+            headers={'Content-Type': 'application/json', 'X-Local-Git-Panel': '1'},
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=1) as response:
+            data = json.load(response).get('data')
+            if response.status != 200 or not isinstance(data, dict) or 'boot' not in data or 'page' not in data:
+                return False
+        with opener.open(f'http://127.0.0.1:{port}/', timeout=1) as response:
+            return response.status == 200 and 'Git 工作台'.encode('utf-8') in response.read(65536)
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return False
+
+
+def desktop_frontend_ready():
+    index = WEB / 'dist' / 'index.html'
+    if not index.is_file():
+        return False
+    import re
+    assets = re.findall(r'(?:src|href)="((?:\./|/)?assets/[^"]+)"', index.read_text(encoding='utf-8'))
+    return bool(assets) and all((WEB / 'dist' / asset.lstrip('/')).is_file() for asset in assets)
+
+
+def start_desktop_service():
+    # The desktop shell may coexist with a LaunchAgent or a server opened by Claude/Codex.
+    # Reuse a working Git Panel and never terminate an unrelated port owner.
+    port_file = ROOT / '.desktop-port'
+    try:
+        previous_port = int(port_file.read_text().strip())
+    except (OSError, ValueError):
+        previous_port = 4368
+    if not 1024 <= previous_port <= 65535:
+        previous_port = 4368
+    ports = list(dict.fromkeys([4368, previous_port]))
+    for port in ports:
+        if desktop_service_ready(port):
+            print(f'发现已运行的 Git Panel，复用服务：{port}', flush=True)
+            break
+    else:
+        port = next((candidate for candidate in ports if not port_open(candidate)), None)
+        if port is None:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                listener.bind(('127.0.0.1', 0))
+                port = listener.getsockname()[1]
+            print(f'默认端口已被其他程序占用，使用可用端口 {port}。', flush=True)
+
+        logs = ROOT / 'logs'
+        logs.mkdir(parents=True, exist_ok=True)
+        options = {'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+        with (logs / 'desktop-server.log').open('ab') as log:
+            process = subprocess.Popen(
+                [sys.executable, '-u', str(ROOT / 'server.py'), '--port', str(port), '--desktop'],
+                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **options,
+            )
+        try:
+            wait_for_service(port, process=process)
+        except (KeyboardInterrupt, RuntimeError):
+            stop_process(process)
+            raise
+    port_file.write_text(str(port))
+    report_progress('service', '本地服务', 'done', 100, f'运行于 127.0.0.1:{port}')
+    print(f'GIT_PANEL_READY http://127.0.0.1:{port}/', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description='初始化 Git Panel 环境')
     parser.add_argument('--start', action='store_true', help='初始化后启动服务')
+    parser.add_argument('--desktop', action='store_true', help='为桌面应用初始化并启动服务')
     parser.add_argument('--non-interactive', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     process = None
     with initialization_lock():
+        report_progress('git', 'Git 2.38+', 'done', 100, output('git', '--version'))
+        report_progress('python', 'Python 3.9+', 'done', 100, sys.version.split()[0])
         print('Python:', sys.version.split()[0])
         print(output('git', '--version'))
-        prepare_node()
-        print('Node.js:', output('node', '--version'))
+        prebuilt = args.desktop and os.environ.get('GIT_PANEL_PACKAGED') == '1' and desktop_frontend_ready()
+        if prebuilt:
+            report_progress('node', 'Node.js / npm', 'skipped', 100, '发行版无需安装')
+            report_progress('dependencies', '前端依赖（node_modules）', 'skipped', 100, '发行版已内置页面')
+            report_progress('frontend', '前端页面', 'done', 100, '已内置')
+            print('桌面应用已包含构建好的页面，跳过开发依赖安装。', flush=True)
+        else:
+            report_progress('node', 'Node.js / npm', 'running', 15, '正在检测兼容版本')
+            prepare_node()
+            report_progress('node', 'Node.js / npm', 'done', 100, output('node', '--version'))
+            print('Node.js:', output('node', '--version'))
         prepare_helper()
-        prepare_frontend()
+        if not prebuilt:
+            prepare_frontend()
         prepare_git()
         prepare_ai()
         print('环境初始化完成。启动服务后访问 http://127.0.0.1:4368/')
-        if args.start:
+        if args.desktop:
+            report_progress('service', '本地服务', 'running', 20, '正在启动')
+            start_desktop_service()
+        elif args.start:
             process = start_service()
         else:
             print(f'启动命令："{sys.executable}" server.py')

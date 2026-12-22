@@ -1,0 +1,139 @@
+name: 发布桌面应用
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*.*.*'
+    paths:
+      - desktop/package.json
+      - desktop/package-lock.json
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    name: 校验版本
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        shell: bash
+        run: |
+          package_version="$(node -p "require('./desktop/package.json').version")"
+          lock_version="$(node -p "require('./desktop/package-lock.json').version")"
+          if [[ "$package_version" != "$lock_version" ]]; then
+            echo "desktop/package.json 与 package-lock.json 版本不一致" >&2
+            exit 1
+          fi
+          tag="v${package_version}"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "标签 $GITHUB_REF_NAME 与 desktop/package.json 版本 $package_version 不一致" >&2
+            exit 1
+          fi
+          remote_commit="$(git rev-list -n 1 "$tag" 2>/dev/null || true)"
+          if [[ "$GITHUB_REF_TYPE" == "branch" && -n "$remote_commit" && "$remote_commit" != "$GITHUB_SHA" ]]; then
+            echo "版本标签 $tag 已指向其他提交，请先升级 desktop/package.json 版本" >&2
+            exit 1
+          fi
+          echo "version=$package_version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 构建 ${{ matrix.label }}
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+            label: macOS-arm64
+          - os: macos-15-intel
+            platform: darwin
+            arch: x64
+            label: macOS-x64
+          - os: windows-latest
+            platform: win32
+            arch: x64
+            label: Windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - name: 安装前端依赖
+        working-directory: web
+        run: npm ci
+      - name: 安装桌面端依赖
+        working-directory: desktop
+        run: npm ci
+      - name: 打包桌面应用
+        working-directory: desktop
+        run: node scripts/package.cjs --platform=${{ matrix.platform }} --arch=${{ matrix.arch }}
+      - name: 压缩 macOS 应用
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "desktop/dist/Git Panel-${{ matrix.platform }}-${{ matrix.arch }}/Git Panel.app" \
+            "desktop/dist/Git-Panel-${{ matrix.label }}-v${{ needs.validate.outputs.version }}.zip"
+      - name: 压缩 Windows 应用
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "desktop/dist/Git Panel-${{ matrix.platform }}-${{ matrix.arch }}/*" `
+            -DestinationPath "desktop/dist/Git-Panel-${{ matrix.label }}-v${{ needs.validate.outputs.version }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Git-Panel-${{ matrix.label }}
+          path: desktop/dist/Git-Panel-${{ matrix.label }}-v${{ needs.validate.outputs.version }}.zip
+          if-no-files-found: error
+
+  release:
+    name: 创建 GitHub Release
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Git-Panel-*
+          path: release-assets
+          merge-multiple: true
+      - name: 创建标签和 Release，并生成更新日志
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        shell: bash
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$RELEASE_TAG" -m "Git Panel $RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" release-assets/*.zip \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Git Panel $RELEASE_TAG" \
+              --generate-notes \
+              --verify-tag
+          fi

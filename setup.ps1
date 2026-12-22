@@ -1,4 +1,4 @@
-﻿param([switch]$Start, [switch]$NonInteractive)
+﻿param([switch]$Start, [switch]$NonInteractive, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'
@@ -12,13 +12,21 @@ function Refresh-Path {
         if (Test-Path $dir) { $env:Path = "$env:Path;$dir" }
     }
 }
+function Write-ProgressEvent($Id, $Label, $Status, $Progress, $Detail) {
+    $payload = @{ id=$Id; label=$Label; status=$Status; progress=$Progress; detail=$Detail } | ConvertTo-Json -Compress
+    Write-Host "GIT_PANEL_PROGRESS $payload"
+}
 function Install-Tool($Id) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         throw "缺少 winget。请安装 Microsoft Store 的 App Installer，然后重新运行。"
     }
+    $step = if ($Id -eq 'Git.Git') { 'git' } else { 'python' }
+    $label = if ($Id -eq 'Git.Git') { 'Git 2.38+' } else { 'Python 3.9+' }
+    Write-ProgressEvent $step $label 'running' 20 "正在通过 winget 安装 $Id"
     Write-Host "正在安装 $Id ..."
     & winget install --id $Id --exact --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
     if ($LASTEXITCODE -ne 0) { throw "安装 $Id 失败，请检查 winget 输出。" }
+    Write-ProgressEvent $step $label 'running' 90 '正在验证'
     Refresh-Path
 }
 function Find-Git {
@@ -72,14 +80,18 @@ function Find-Python {
 Refresh-Path
 if (-not (Find-Git)) { Install-Tool 'Git.Git' }
 if (-not (Find-Git)) { throw 'Git 2.38+ 仍不可用，请重新打开 PowerShell。' }
+Write-ProgressEvent 'git' 'Git 2.38+' 'done' 100 (& git --version)
 $python = Find-Python
 if (-not $python) {
     Install-Tool 'Python.Python.3.13'
     $python = Find-Python
 }
 if (-not $python) { throw 'Python 3.9+ 仍不可用，请重新打开 PowerShell。' }
+$pythonVersionArgs = @($python.Arguments) + @('--version')
+Write-ProgressEvent 'python' 'Python 3.9+' 'done' 100 (& $python.Command @pythonVersionArgs)
 $pythonArgs = @($python.Arguments) + @('setup_env.py')
 if ($Start) { $pythonArgs += '--start' }
+if ($Desktop) { $pythonArgs += '--desktop' }
 if ($NonInteractive) { $pythonArgs += '--non-interactive' }
 $pythonCommand = $python.Command
 & $pythonCommand @pythonArgs

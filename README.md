@@ -42,7 +42,7 @@ npm run package:windows
 
 ### 发布 GitHub Release
 
-正式版本由桌面端版本号触发。点击界面的「升级版本号」会更新 `desktop/package.json` 并同步 `desktop/package-lock.json`；提交并推送到 `master` 后，GitHub Actions 会自动创建同版本标签（例如 `v1.0.1`）。也可以手动设置这两个文件为相同版本并推送同版本标签：
+只有桌面端版本号实际升级时，推送到 `master` 才会执行构建和发布。普通代码提交，以及只调整 `desktop/package.json` 或锁文件其他字段的提交，会跳过构建与发布。点击界面的「升级版本号」会更新 `desktop/package.json` 并同步 `desktop/package-lock.json`；提交并推送到 `master` 后，GitHub Actions 会自动创建同版本标签（例如 `v1.0.1`）。也可以手动设置这两个文件为相同版本并推送同版本标签：
 
 ```bash
 git tag v1.0.1 && git push origin v1.0.1

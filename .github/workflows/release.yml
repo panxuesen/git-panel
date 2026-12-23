@@ -18,6 +18,7 @@ jobs:
     name: 校验版本
     runs-on: ubuntu-latest
     outputs:
+      publish: ${{ steps.version.outputs.publish }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
@@ -26,8 +27,26 @@ jobs:
           fetch-depth: 0
       - id: version
         shell: bash
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           package_version="$(node -p "require('./desktop/package.json').version")"
+          if [[ "$GITHUB_REF_TYPE" == "branch" && -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]]; then
+            if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              git fetch origin "$PUSH_BEFORE"
+            fi
+            # A push may change other package metadata or dependencies. Release only
+            # when the desktop version increased across the entire push.
+            if git cat-file -e "${PUSH_BEFORE}:desktop/package.json" 2>/dev/null; then
+              previous_version="$(git show "${PUSH_BEFORE}:desktop/package.json" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")"
+              if [[ "$package_version" == "$previous_version" ]] ||
+                 [[ "$(printf '%s\n%s\n' "$previous_version" "$package_version" | sort -V | tail -n 1)" != "$package_version" ]]; then
+                echo "桌面端版本未升级（${previous_version} → ${package_version}），跳过构建及发布"
+                echo "publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
           lock_version="$(node -p "require('./desktop/package-lock.json').version")"
           if [[ "$package_version" != "$lock_version" ]]; then
             echo "desktop/package.json 与 package-lock.json 版本不一致" >&2
@@ -43,12 +62,14 @@ jobs:
             echo "版本标签 $tag 已指向其他提交，请先升级 desktop/package.json 版本" >&2
             exit 1
           fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
           echo "version=$package_version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     name: 构建 ${{ matrix.label }}
     needs: validate
+    if: needs.validate.outputs.publish == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +127,7 @@ jobs:
   release:
     name: 创建 GitHub Release
     needs: [validate, build]
+    if: needs.validate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

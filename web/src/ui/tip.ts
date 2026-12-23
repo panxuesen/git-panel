@@ -1,5 +1,5 @@
 /* Hover card for a commit in the graph: shown after 350 ms, hidden shortly after the mouse
-   leaves the row (later when the card sits in the far 差异 column, so it can be reached). */
+   leaves the row (later when the card is positioned beyond nearby commits, so it can be reached). */
 import { markRaw, reactive } from 'vue'
 import type { CommitDetail } from '../lib/types'
 
@@ -24,14 +24,14 @@ export function scheduleTip(row: HTMLElement, load: () => Promise<CommitDetail>)
 }
 
 export function scheduleHide() {
-  clearTimeout(tipTimer)
-  hideTimer = window.setTimeout(hideTip, tip.far ? 600 : 180)
+  clearTimeout(tipTimer); clearTimeout(hideTimer)
+  hideTimer = window.setTimeout(hideTip, tip.far ? 800 : 180)
 }
 
 export function keepTip() { clearTimeout(hideTimer) }
 
 export function hideTip() {
-  clearTimeout(tipTimer)
+  clearTimeout(tipTimer); clearTimeout(hideTimer)
   tip.info = null
   tip.row = null
 }

@@ -107,7 +107,7 @@ function onPushOne() {
 }
 const pushTitle = computed(() => (s.value?.remotes.length
   ? '全自动推送：暂存全部改动，用 AI 生成提交信息并提交（提交信息框里已填写时直接用它），再把当前分支推送到全部远端（'
-    + s.value.remotes.map(r => r + '/' + (s.value?.pushBranch || s.value?.branch)).join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会通过已配置的 AI API 发送暂存区差异'
+    + s.value.remotes.map(r => r + '/' + (s.value?.pushBranch || s.value?.branch)).join('、') + '）。只推一个远端，请在远端列表里点那一行的「推送」。AI 生成会将暂存区差异发送给当前 Agent 或已配置的自定义 API'
   : '没有配置远端'))
 const pushOneTitle = computed(() => (!s.value?.remotes.length ? '没有配置远端'
   : '推送：只把当前分支推送到所选远端（' + (app.remote || s.value.remotes[0]) + '/' + (s.value.pushBranch || s.value.branch) + '），不提交任何改动'))
@@ -180,7 +180,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
       <textarea id="message" ref="box" v-model="app.message" rows="1" placeholder="提交信息（⌘Enter 提交）" :disabled="busy" @keydown="onKey"></textarea>
       <div class="msg-tools">
         <button id="generate" class="msg-act" :class="{ loading: app.generatingMessage }" :aria-busy="app.generatingMessage" :aria-label="app.generatingMessage ? '正在生成提交信息' : 'AI 生成提交信息'" :disabled="busy || !s || !s.staged"
-                :title="app.generatingMessage ? '正在生成提交信息…' : s && !s.staged ? '暂存区为空，无法生成提交信息' : 'AI 生成提交信息（会通过已配置的 AI API 发送暂存区差异）'" @click="generateMessage">
+                :title="app.generatingMessage ? '正在生成提交信息…' : s && !s.staged ? '暂存区为空，无法生成提交信息' : 'AI 生成提交信息（会将暂存区差异发送给当前 Agent 或已配置的自定义 API）'" @click="generateMessage">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 9.3 5.2 13 6.5 9.3 7.8 8 11.5 6.7 7.8 3 6.5 6.7 5.2Z" fill="currentColor"/><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6Z" fill="currentColor"/></svg>
         </button>
         <button id="commit" class="msg-act" aria-label="提交暂存区" :disabled="busy || !s || !s.staged || !s.tree"

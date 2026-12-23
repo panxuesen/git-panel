@@ -107,7 +107,7 @@ def prepare_ai():
     if server.AI_CONFIG.exists():
         print('检测到已保存的 AI API 配置，保留现有设置。')
         return
-    print('AI 默认使用 Groq GPT-OSS-120B，申请 Key：https://console.groq.com/keys')
+    print('AI 默认跟随当前 Agent；也可配置自定义 API（Groq 申请 Key：https://console.groq.com/keys）')
     print('AI Key 可稍后在页面顶部“API 配置”中填写。')
 
 

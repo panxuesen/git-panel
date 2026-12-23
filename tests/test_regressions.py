@@ -365,6 +365,60 @@ class DshProjects(unittest.TestCase):
 
 
 class StartupChecks(unittest.TestCase):
+    def test_api_origin_allows_dsh_app_and_dsh_web(self):
+        host = '127.0.0.1:4368'
+        self.assertTrue(server.allowed_api_origin('', host))
+        self.assertTrue(server.allowed_api_origin('http://' + host, host))
+        self.assertTrue(server.allowed_api_origin('dsh-app://app', host))
+        self.assertTrue(server.allowed_api_origin('http://127.0.0.1:53498', host))
+        self.assertTrue(server.allowed_api_origin('http://localhost:53498', host))
+        self.assertFalse(server.allowed_api_origin('https://example.com', host))
+        self.assertFalse(server.allowed_api_origin('http://127.0.0.1:53498.evil.test', host))
+        self.assertFalse(server.allowed_api_origin('null', host))
+
+    def test_desktop_package_includes_dsh_plugin(self):
+        source = (Path(__file__).resolve().parents[1] / 'desktop' / 'scripts' / 'package.cjs').read_text(encoding='utf-8')
+        self.assertIn("path.join(root, 'dsh-plugin')", source)
+
+    def test_dsh_plugin_is_installed_once_at_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / '.dsh'
+            profile = home / 'profiles' / 'desktop'
+            profile.mkdir(parents=True)
+            manifest_path = profile / 'package.json'
+            manifest_path.write_text(json.dumps({
+                'name': 'dsh-profile-desktop',
+                'dependencies': {'something-else': '1.0.0'},
+                'dsh': {'profile': {'bundles': ['@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host']}},
+            }), encoding='utf-8')
+            other = home / 'profiles' / 'headless'
+            other.mkdir(parents=True)
+            (other / 'package.json').write_text(json.dumps({
+                'name': 'dsh-profile-headless',
+                'dsh': {'profile': {'bundles': ['@deepseek-ai/dsh-base']}},
+            }), encoding='utf-8')
+            with patch.object(server, 'DSH_HOME', home):
+                first = server.install_dsh_plugin()
+                self.assertIn('desktop: 已启用', first)
+                self.assertNotIn('headless', first)  # no web surface -> not offered to the plugin installer
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                self.assertEqual(manifest['dependencies']['something-else'], '1.0.0')
+                self.assertEqual(manifest['dependencies'][server.DSH_PLUGIN_NAME],
+                                 'link:' + server.DSH_PLUGIN_DIR.resolve().as_posix())
+                self.assertEqual(manifest['dsh']['profile']['bundles'][-1], server.DSH_PLUGIN_NAME)
+                self.assertEqual(manifest['dsh']['profile']['bundles'].count(server.DSH_PLUGIN_NAME), 1)
+                link = profile / 'node_modules' / '@local' / 'git-panel-link'
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.resolve(), server.DSH_PLUGIN_DIR.resolve())
+                unchanged = json.loads((other / 'package.json').read_text(encoding='utf-8'))
+                self.assertNotIn(server.DSH_PLUGIN_NAME, unchanged['dsh']['profile']['bundles'])
+                before = manifest_path.read_text(encoding='utf-8')
+                second = server.install_dsh_plugin()
+                self.assertIn('desktop: 已是最新', second)
+                self.assertEqual(manifest_path.read_text(encoding='utf-8'), before)
+            with patch.object(server, 'DSH_HOME', Path(directory) / 'absent'):
+                self.assertIn('未检测到 DeepSeek Harness', server.install_dsh_plugin())
+
     def test_node_compatibility(self):
         for value in ('v20.19.0', 'v22.12.0', 'v24.0.0'):
             self.assertTrue(setup_node.compatible(value))
@@ -468,6 +522,112 @@ class StartupChecks(unittest.TestCase):
         with patch.object(server.urllib.request, 'urlopen', side_effect=[Broken(payload[:12]), io.BytesIO(payload)]) as provider:
             self.assertEqual(server.ai_complete(config, 'test'), 'docs: 测试')
             self.assertEqual(provider.call_count, 2)
+
+    def test_unconfigured_ai_uses_selected_agent_and_preserves_custom_api(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            server, 'AI_CONFIG', Path(directory) / 'ai.json'
+        ):
+            self.assertEqual(server.ai_config()['mode'], 'agent')
+            with patch.object(server, 'agent_complete', return_value='docs: 测试') as complete:
+                self.assertEqual(server.ai_complete({**server.ai_config(), 'followSource': 'claude'}, 'test'), 'docs: 测试')
+                complete.assert_called_once_with('test', 'claude')
+            server.AI_CONFIG.write_text(json.dumps(dict(server.AI_DEFAULT, api_key='existing')), encoding='utf-8')
+            self.assertEqual(server.ai_config()['mode'], 'api')
+            server.AI_CONFIG.write_text(json.dumps(dict(server.AI_DEFAULT, base_url='http://localhost:1234/v1')), encoding='utf-8')
+            self.assertEqual(server.ai_config()['mode'], 'api')
+            server.save_ai_config(server.validate_ai_config({**server.AI_DEFAULT, 'mode': 'agent'}))
+            self.assertEqual(server.ai_config()['mode'], 'agent')
+
+    def test_agent_generation_uses_foreground_and_stdin(self):
+        def run(command, **kwargs):
+            self.assertIn('read-only', command)
+            self.assertIn('test diff', kwargs['input'])
+            self.assertNotIn('test diff', command)
+            Path(command[command.index('-o') + 1]).write_text('docs: 测试', encoding='utf-8')
+            return subprocess.CompletedProcess(command, 0, 'diagnostics', '')
+
+        with patch.object(server, 'foreground_agent', return_value='codex'), patch.object(
+            server, 'agent_executable', return_value='/fake/codex'
+        ), patch.object(server, 'codex_model_options', return_value=[]), patch.object(
+            server.subprocess, 'run', side_effect=run
+        ):
+            self.assertEqual(server.agent_complete('test diff'), 'docs: 测试')
+
+    def test_claude_gateway_uses_nonstreaming_request(self):
+        gateway = {'protocol': 'anthropic', 'base_url': 'https://gateway.example.com/v1',
+                   'model': 'selected-model', 'api_key': 'gateway-token', 'auth_scheme': 'bearer'}
+
+        response = io.BytesIO(json.dumps({'content': [{'type': 'text', 'text': 'docs: 测试'}]}).encode())
+        with patch.object(server, 'agent_executable', return_value='/fake/claude'), patch.object(
+            server, 'claude_gateway_config', return_value=gateway
+        ), patch.object(server.subprocess, 'run') as cli, patch.object(
+            server.urllib.request, 'urlopen', return_value=response
+        ) as provider:
+            self.assertEqual(server.agent_complete('test diff', 'claude'), 'docs: 测试')
+            cli.assert_not_called()
+            request = provider.call_args.args[0]
+            self.assertEqual(request.full_url, 'https://gateway.example.com/v1/messages')
+            self.assertEqual(request.get_header('Authorization'), 'Bearer gateway-token')
+            self.assertEqual(json.loads(request.data)['model'], 'selected-model')
+
+    def test_dsh_inherits_custom_provider_patch_and_active_model(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'DSH_HOME', Path(directory)), patch.object(
+            server, 'active_dsh_project', return_value={'session': 'session-00000000-0000-0000-0000-000000000001'}
+        ):
+            desktop = Path(directory) / 'profiles' / 'desktop'
+            desktop.mkdir(parents=True)
+            (desktop / 'cordis.patch.yml').write_text(
+                '- id: agent-default-model\n  config:\n    provider: deepseek-account\n'
+                '- id: llm-pi-ai\n  config:\n    providers:\n      custom:\n        baseURL: https://gateway.example/v1\n'
+                '- id: ui-chat\n  config:\n    enabled: false\n', encoding='utf-8')
+            sessions = Path(directory) / 'storages' / 'session_projcache' / 'sessions'
+            sessions.mkdir(parents=True)
+            (sessions / 'session-00000000-0000-0000-0000-000000000001.json').write_text(json.dumps({
+                'record': {'rows': {'modelSelection': {'val': {'pending': None, 'lastUsed': {'provider': 'custom', 'model': 'selected-model'}}}}}
+            }))
+            overlay = server.dsh_model_patch()
+            self.assertIn('baseURL: https://gateway.example/v1', overlay)
+            self.assertIn('provider: "custom"', overlay)
+            self.assertIn('model: "selected-model"', overlay)
+            self.assertNotIn('ui-chat', overlay)
+
+    def test_codex_uses_active_thread_provider_and_model(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'CODEX_HOME', Path(directory)), patch.object(
+            server, 'active_codex_project', return_value={'session': 'thread'}
+        ):
+            with server.closing(server.sqlite3.connect(str(Path(directory) / 'state_5.sqlite'))) as db:
+                db.execute('CREATE TABLE threads (id TEXT, model_provider TEXT, model TEXT)')
+                db.execute('INSERT INTO threads VALUES (?, ?, ?)', ('thread', 'custom', 'selected-model'))
+                db.commit()
+            self.assertEqual(server.codex_model_options(), ['-c', 'model_provider="custom"', '--model', 'selected-model'])
+
+    def test_claude_official_mode_keeps_cli_environment(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            server, 'claude_app_data', return_value=Path(directory)
+        ):
+            desktop = Path(directory) / 'Claude'
+            desktop.mkdir()
+            (desktop / 'claude_desktop_config.json').write_text(json.dumps({'deploymentMode': '1p'}))
+            self.assertIsNone(server.claude_gateway_config())
+
+    def test_claude_gateway_uses_applied_credentials_and_current_model(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            server, 'claude_app_data', return_value=Path(directory)
+        ), patch.object(server, 'active_claude_project', return_value={'model': 'current-model'}):
+            desktop = Path(directory) / 'Claude'
+            desktop.mkdir()
+            (desktop / 'claude_desktop_config.json').write_text(json.dumps({'deploymentMode': '3p'}))
+            library = Path(directory) / 'Claude-3p' / 'configLibrary'
+            library.mkdir(parents=True)
+            (library / '_meta.json').write_text(json.dumps({'appliedId': 'selected'}))
+            profile = {'inferenceProvider': 'gateway', 'inferenceGatewayBaseUrl': 'https://gateway.example.com',
+                       'inferenceGatewayApiKey': 'gateway-key', 'inferenceModels': [{'name': 'default-model'}, {'name': 'current-model'}]}
+            for scheme in ('x-api-key', 'bearer'):
+                profile['inferenceGatewayAuthScheme'] = scheme
+                (library / 'selected.json').write_text(json.dumps(profile))
+                gateway = server.claude_gateway_config()
+                self.assertEqual(gateway, {'protocol': 'anthropic', 'base_url': 'https://gateway.example.com/v1',
+                                           'model': 'current-model', 'api_key': 'gateway-key', 'auth_scheme': scheme})
 
     def test_api_config_utf8_and_validation(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(

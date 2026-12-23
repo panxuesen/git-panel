@@ -564,7 +564,7 @@ export const REPO_ACTIONS: RepoAction[] = [
   { key: 'sync', label: '拉取', op: 'repo_sync', batch: true,
     title: '拉取：检查当前分支跟踪的远端有没有更新，并把当前分支快进到远端（只快进，分叉或会覆盖未提交改动时拒绝）' },
   { key: 'push', label: '全自动推送', batchLabel: '全部推送', op: 'repo_push', batch: true,
-    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送到当前分支配置的跟踪远端和目标分支（未配置时使用 origin 和本地分支名）。AI 生成会通过已配置的 AI API 发送暂存区差异' },
+    title: '全自动推送：暂存全部改动，用 AI 生成提交信息并提交，再推送到当前分支配置的跟踪远端和目标分支（未配置时使用 origin 和本地分支名）。AI 生成会将暂存区差异发送给当前 Agent 或已配置的自定义 API' },
   { key: 'bump', label: '升级版本号', op: 'bump_version',
     title: '升级版本号：检查远端更新后，读取最近更新的 10 个分支里根目录或 desktop/package.json 的 version，取最大的版本把最后一位加 1，并同步对应 lockfile（不提交）' },
 ]

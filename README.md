@@ -83,7 +83,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 - Windows 使用 winget 按需补齐工具，跳过 macOS 专用辅助程序。如果 winget 不可用，先安装 Microsoft Store 的 App Installer。
 - 检查前端依赖，首次按锁文件安装，已有兼容依赖直接使用；随后构建网页。
 - 检查 Git 提交人名称和邮箱，缺失时在页面中配置。
-- 检查已有 AI 配置，首次运行可直接启动；需要 AI 功能时在页面填写 Groq API Key。
+- 检查已有 AI 配置，首次运行可直接启动；默认使用当前 Agent，也可在页面配置自定义 API。
 - 提示需要手动完成的辅助功能权限和远端认证。
 - 并发启动时等待另一初始化完成；启动时检查 4368 端口，结束旧监听进程并确认释放后重新启动；如果是当前项目的 macOS LaunchAgent，则直接重启托管服务，避免自动拉起导致端口冲突。启动后自动验证本地 API。
 
@@ -101,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 | Python | 3.9+，运行后端；仅使用标准库，无需 pip 安装第三方包 |
 | Node.js / npm | Node.js 20.19.0 至 20.x 最新版，或 22.12+，构建前端 |
 | macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex / DeepSeek Harness 当前会话时使用 |
-| AI API Key | 仅使用 AI 生成提交说明时需要（免密接口可留空） |
+| Agent 或自定义 AI API | 生成提交说明时使用，默认跟随当前 Agent；自定义免密接口可留空 Key |
 
 无需安装 Kiro Proxy、Docker、MySQL 或 Redis。
 
@@ -144,9 +144,9 @@ py -3 server.py --port 4368
 - **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序；自动模式没有可跟随的桌面项目时会显示本机克隆目录，也可选择“查看全部仓库”并通过 `--root` 指定扫描目录。
 - **Git 提交身份**：使用已有设置，也可在页面设置仓库提交人。若需要全局配置，执行 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"`。
 - **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
-- **AI API**：推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
+- **AI 提交说明**：默认使用当前 Agent 的独立命令行请求（Codex、Claude Code 或 DeepSeek Harness headless），复用其配置与认证。Claude 桌面端使用第三方兼容网关时，会读取当前生效的网关及模型配置；官方模式或独立 Claude Code 则使用命令行已有认证与模型设置。Codex 沿用当前线程的模型及提供方和用户的 CLI 配置；DeepSeek Harness 沿用桌面端的模型、第三方提供方路由与共享凭据。Claude 第三方兼容网关使用同一模型的非流式请求生成提交说明。未识别到 Agent 或调用失败时会提示错误。也可在顶栏“API 配置”切换为自定义 API。推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
 - **Claude Code 入口**：首次启动服务时，如果检测到 Claude Code 已安装，会自动注册 SessionStart 钩子，便于在桌面端打开 Git Panel。
-- **DeepSeek Harness（DSH）**：项目来源选「DeepSeek Harness」即可跟随当前 DSH 会话的项目；macOS 上保持「自动识别」并把 DSH 切到前台也会自动跟随。会话与项目从 `$DSH_HOME`（默认 `~/.dsh`）读取。
+- **DeepSeek Harness（DSH）**：项目来源选「DeepSeek Harness」即可跟随当前 DSH 会话的项目；macOS 上保持「自动识别」并把 DSH 切到前台也会自动跟随。会话与项目从 `$DSH_HOME`（默认 `~/.dsh`）读取。服务启动时还会自动在已安装的 DSH profile 中启用随项目附带的联动插件，无需手动安装。
 
 常用参数：
 
@@ -155,6 +155,7 @@ py -3 server.py --port 4368
 | `--port` | 监听端口，默认 `4368` |
 | `--root` | 扫描仓库的目录，可重复；默认不扫描任何目录；全部仓库模式可通过「设置扫描范围」选择目录，点击「刷新」重新扫描 |
 | `--no-claude-hook` | 不在 Claude Code 设置里注册 SessionStart 钩子 |
+| `--no-dsh-plugin` | 不自动在 DeepSeek Harness profile 中启用 Git Panel 联动插件 |
 | `--no-reload` | 关闭热更新 |
 
 如需开机自启，可以写一个 LaunchAgent（`~/Library/LaunchAgents/com.git-panel.server.plist`），用 `/usr/bin/python3` 运行 `server.py`，日志输出到 `logs/git-panel.log`。
@@ -167,7 +168,9 @@ py -3 server.py --port 4368
 
 在浏览器中打开 <http://127.0.0.1:4368/>，将项目来源切换为「DeepSeek Harness」即可跟随当前 DSH 会话所在的项目。面板读取 `~/.dsh/storages/workspace.json`、会话投影缓存和 DSH 桌面端的当前会话选择；当前会话没有记录项目时，会退回最近活跃的会话。macOS 的「自动识别」也会在 DSH 窗口处于前台时选择它。
 
-DSH 把当前会话选择保存在页面 localStorage 里，而 Chromium 约 5 秒后才会把它写入磁盘，所以直接读磁盘会在切换会话时慢几秒。项目附带了一个 DSH 客户端插件 [`dsh-plugin/`](dsh-plugin/)：在 DSH 的「插件 → 添加插件」里选择这个目录安装后，页面内会立即把当前会话告知 Git Panel，切换项目随之立刻生效。插件默认连接 `127.0.0.1:4368`；不安装插件仍可使用，只是要等磁盘刷新。
+DSH 把当前会话选择保存在页面 localStorage 里，而 Chromium 约 5 秒后才会把它写入磁盘，所以直接读磁盘会在切换会话时慢几秒。项目附带了一个 DSH 客户端插件 [`dsh-plugin/`](dsh-plugin/)。服务启动时会自动检测 DeepSeek Harness：扫描 `$DSH_HOME/profiles`（默认 `~/.dsh/profiles`）中包含 `@deepseek-ai/dsh-web-app` 的 profile，把 `@local/git-panel-link` 加入其 `package.json` 的 `dependencies` 和 `dsh.profile.bundles`，并在该 profile 的 `node_modules` 中链接到 `dsh-plugin/`。DSH 正在运行时，其 HMR 会监听 profile 清单并自动生效；DSH 之后才启动时，下次启动即会加载。该自动启用只发生在默认端口 4368，可用 `--no-dsh-plugin` 关闭。
+
+插件在 DSH 页面里立即读取并上报当前会话，切换项目随之立刻生效。没有检测到该插件（例如还没启动过 DSH、尚无 profile）时仍会退回读磁盘的方式，只是要等约 5 秒的刷新；稍后启动过 DSH 后重启 Git Panel 即可补上自动启用。
 
 ## 回归检查
 

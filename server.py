@@ -363,6 +363,12 @@ def foreground_agent():
         return last_foreground_agent
 
 
+def claude_app_data():
+    if IS_WINDOWS:
+        return Path(os.environ.get('APPDATA') or Path.home() / 'AppData/Roaming')
+    return Path.home() / 'Library' / 'Application Support'
+
+
 def active_claude_project():
     context = {'project': None, 'source': 'Claude'}
     helper = ROOT / ('claude-session.exe' if IS_WINDOWS else 'claude-session')
@@ -372,7 +378,7 @@ def active_claude_project():
         session = subprocess.check_output([str(helper)], text=True, timeout=7, **PROCESS_OPTIONS).strip()
     except (OSError, subprocess.SubprocessError):
         return {**context, 'reason': 'unavailable'}
-    base = Path.home() / 'Library' / 'Application Support'
+    base = claude_app_data()
     if session == 'permission':
         for name in ('Claude-3p', 'Claude'):
             try:
@@ -385,7 +391,6 @@ def active_claude_project():
                 continue
     if not (session.startswith('local_') and all(c in '0123456789abcdefABCDEF-' for c in session[6:])):
         return {**context, 'reason': session}
-    base = Path.home() / 'Library' / 'Application Support'
     for name in ('Claude-3p', 'Claude'):
         for path in (base / name / 'claude-code-sessions').glob('*/*/' + session + '.json'):
             try:
@@ -394,7 +399,8 @@ def active_claude_project():
                           or data.get('cwd'))
                 project = Path(folder).resolve(strict=True) if isinstance(folder, str) else None
                 if project and project.is_dir() and project not in (Path('/'), Path.home()):
-                    return {'project': str(project), 'name': project.name, 'session': session, 'source': 'Claude'}
+                    return {'project': str(project), 'name': project.name, 'session': session, 'source': 'Claude',
+                            'model': data.get('model')}
             except (OSError, ValueError):
                 continue
     return {**context, 'reason': 'no-metadata'}
@@ -993,7 +999,7 @@ AI_SYSTEM = '根据 Git diff 生成简洁准确的中文 Git 提交说明。只�
 
 def ai_config():
     if not AI_CONFIG.exists():
-        return AI_DEFAULT.copy()
+        return {**AI_DEFAULT, 'mode': 'agent'}
     values = json.loads(AI_CONFIG.read_text(encoding='utf-8'))
     if not isinstance(values, dict):
         raise ValueError('AI API 配置文件格式无效，请重新配置')
@@ -1017,6 +1023,12 @@ def validate_ai_config(data):
     if config['protocol'] not in ('anthropic', 'openai') or not config['model']:
         raise ValueError('请选择接口类型并填写模型 ID')
     config['base_url'] = config['base_url'].rstrip('/')
+    mode = data.get('mode')
+    if mode is None:
+        mode = 'api' if config != AI_DEFAULT else 'agent'
+    if mode not in ('agent', 'api'):
+        raise ValueError('请选择有效的提交信息生成方式')
+    config['mode'] = mode
     return config
 
 
@@ -1032,7 +1044,194 @@ def save_ai_config(config):
             temp.unlink(missing_ok=True)
 
 
+def agent_executable(agent):
+    if agent == 'codex' and not IS_WINDOWS:
+        bundled = Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+        if bundled.is_file():
+            return str(bundled)
+    executable = shutil.which(agent)
+    if executable:
+        return executable
+    home = Path.home()
+    paths = [home / '.local/bin' / agent, Path('/opt/homebrew/bin') / agent,
+             Path('/usr/local/bin') / agent]
+    if agent == 'claude' and not IS_WINDOWS:
+        for name in ('Claude-3p', 'Claude'):
+            paths.extend(sorted((claude_app_data() / name / 'claude-code-fixed').glob('*/claude.app/Contents/MacOS/claude'),
+                                key=lambda path: path.stat().st_mtime, reverse=True))
+    if agent == 'dsh':
+        paths.append(Path('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'))
+    if IS_WINDOWS:
+        paths.extend([home / 'AppData/Roaming/npm' / (agent + '.cmd'),
+                      home / '.local/bin' / (agent + '.exe')])
+    return next((str(path) for path in paths if path.is_file()), None)
+
+
+def claude_gateway_config():
+    """Use the desktop's applied gateway profile only in third-party deployment mode."""
+    base = claude_app_data()
+    try:
+        desktop = json.loads((base / 'Claude' / 'claude_desktop_config.json').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        try:
+            desktop = json.loads((base / 'Claude-3p' / 'claude_desktop_config.json').read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return None
+    if desktop.get('deploymentMode') != '3p':
+        # The official account or CLI's own provider settings remain authoritative.
+        return None
+    library = base / 'Claude-3p' / 'configLibrary'
+    try:
+        applied = json.loads((library / '_meta.json').read_text(encoding='utf-8'))['appliedId']
+        if not isinstance(applied, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', applied):
+            raise ValueError('invalid profile id')
+        profile = json.loads((library / (applied + '.json')).read_text(encoding='utf-8'))
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError('Claude 第三方配置无法读取，请检查桌面端的当前配置') from None
+    if profile.get('inferenceProvider') != 'gateway':
+        raise ValueError('当前 Claude 桌面端第三方提供商不是兼容网关，请使用 Claude Code 自身配置或自定义 API')
+    gateway = profile.get('inferenceGatewayBaseUrl')
+    try:
+        url = urllib.parse.urlsplit(gateway)
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError('invalid gateway')
+        _ = url.port
+    except (TypeError, ValueError):
+        raise ValueError('Claude 第三方网关地址无效') from None
+    key = profile.get('inferenceGatewayApiKey')
+    scheme = profile.get('inferenceGatewayAuthScheme') or 'x-api-key'
+    if scheme not in ('x-api-key', 'bearer', 'none'):
+        raise ValueError('Claude 第三方网关认证方式暂不受支持')
+    if scheme != 'none' and (not isinstance(key, str) or not key.strip()):
+        raise ValueError('Claude 第三方网关缺少可用凭据，请检查桌面端配置')
+    models = [entry.get('name') for entry in profile.get('inferenceModels', [])
+              if isinstance(entry, dict) and isinstance(entry.get('name'), str) and entry['name']]
+    current = active_claude_project().get('model')
+    model = current if current and (current in models or profile.get('modelDiscoveryEnabled')) else next(iter(models), None)
+    if not model:
+        raise ValueError('Claude 第三方网关没有可用模型，请检查桌面端模型列表')
+    # Use the selected desktop model with the gateway's non-streaming API.
+    # Its streaming transport can fail partway through large diffs.
+    base_url = gateway.rstrip('/')
+    if not base_url.endswith(('/v1', '/v1/messages')):
+        base_url += '/v1'
+    return {'protocol': 'anthropic', 'base_url': base_url, 'model': model,
+            'api_key': '' if scheme == 'none' else key, 'auth_scheme': scheme}
+
+
+def dsh_model_patch():
+    # Keep the headless runtime and inherit desktop model/provider configuration.
+    # The desktop Models page stores provider routes in the llm-pi-ai and
+    # llm-deepseek patch entries; credentials are resolved by the shared service.
+    patches = '\n- id: authorization\n  disabled: false\n- id: credentials\n  disabled: false\n- id: deepseek-account\n  disabled: false\n'
+    desktop_patch = DSH_HOME / 'profiles' / 'desktop' / 'cordis.patch.yml'
+    if desktop_patch.is_file():
+        content = desktop_patch.read_text(encoding='utf-8')
+        for entry in re.split(r'(?m)(?=^- )', content):
+            if re.match(r'- id: (?:agent-default-model|llm-deepseek(?:-account)?|llm-pi-ai(?:-[\w.-]+)?)[ \t]*(?:\n|$)', entry):
+                patches += '\n' + entry
+            elif entry.startswith('- insert:'):
+                # Additional provider entries may be inserted from a config overlay.
+                # Preserve only the provider plugin children of a top-level insert.
+                children = re.split(r'(?m)(?=^    - )', entry)
+                providers = [child for child in children[1:] if re.search(
+                    r"(?m)^      name: [\"']?@deepseek-ai/dsh-llm-pi-ai/provider[\"']?[ \t]*$", child)]
+                if providers:
+                    patches += '\n- insert:\n' + ''.join(providers)
+    session = active_dsh_project().get('session')
+    if isinstance(session, str) and DSH_SESSION_PATTERN.fullmatch(session):
+        try:
+            projection = DSH_HOME / 'storages' / 'session_projcache' / 'sessions' / (session + '.json')
+            selection = json.loads(projection.read_text(encoding='utf-8'))['record']['rows']['modelSelection']['val']
+            route = selection.get('pending') or selection.get('lastUsed')
+            if isinstance(route, dict) and isinstance(route.get('provider'), str) and isinstance(route.get('model'), str):
+                patches += ('\n- id: agent-default-model\n  config:\n'
+                            '    provider: ' + json.dumps(route['provider']) + '\n'
+                            '    model: ' + json.dumps(route['model']) + '\n')
+                if isinstance(route.get('reasoningEffort'), str):
+                    patches += '    reasoningEffort: ' + json.dumps(route['reasoningEffort']) + '\n'
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return patches
+
+
+def codex_model_options():
+    # The CLI loads global model_providers and auth from the normal CODEX_HOME.
+    # If the desktop has an active thread, use its selected provider and model.
+    session = active_codex_project().get('session')
+    if not session:
+        return []
+    try:
+        db = (CODEX_HOME / 'state_5.sqlite').as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(db, uri=True, timeout=1)) as connection:
+            row = connection.execute('SELECT model_provider, model FROM threads WHERE id = ?', (session,)).fetchone()
+    except (OSError, sqlite3.Error):
+        return []
+    if not row:
+        return []
+    provider, model = row
+    args = ['-c', 'model_provider=' + json.dumps(provider)] if provider else []
+    if model:
+        args.extend(['--model', model])
+    return args
+
+
+def agent_complete(prompt, source=None):
+    agent = source if source in ('claude', 'codex', 'dsh') else foreground_agent()
+    if not agent:
+        raise ValueError('未识别到当前 Agent，请切换到 Agent 或在项目来源中选择它，也可配置自定义 API')
+    env = os.environ.copy()
+    env.pop('CLAUDECODE', None)
+    if agent == 'claude':
+        gateway = claude_gateway_config()
+        if gateway:
+            return ai_complete(gateway, prompt)
+    executable = agent_executable(agent)
+    if not executable:
+        raise ValueError(f'找不到 {agent} 命令行程序，请安装或配置自定义 API')
+    instruction = AI_SYSTEM + '\n不要调用工具或执行 Git 操作。仅根据以下暂存区差异生成提交信息。\n\n' + prompt
+    with tempfile.TemporaryDirectory(prefix='git-panel-ai-') as directory:
+        if agent == 'codex':
+            output = Path(directory) / 'message.txt'
+            command = [executable, '-a', 'never', 'exec', '--sandbox', 'read-only',
+                       '--skip-git-repo-check', '--ephemeral', '--color', 'never',
+                       '-o', str(output), *codex_model_options(), '-']
+        elif agent == 'claude':
+            command = [executable, '-p', '--tools', '', '--strict-mcp-config',
+                       '--no-session-persistence', '--output-format', 'text']
+        else:
+            command = [executable, 'headless']
+            overlay = Path(directory) / 'model.yml'
+            overlay.write_text(dsh_model_patch(), encoding='utf-8')
+            command.extend(['--patch', str(overlay)])
+            command.extend(['--permission-mode', 'read-only', '--approval-policy', 'never', '-'])
+        try:
+            result = subprocess.run(command, input=instruction, capture_output=True,
+                                    encoding='utf-8', errors='replace', cwd=directory,
+                                    env=env, timeout=120, **PROCESS_OPTIONS)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f'{agent} 生成提交信息超时，请重试') from None
+        if result.returncode:
+            diagnostics = result.stderr + '\n' + result.stdout
+            if 'Part of the response never arrived' in diagnostics:
+                raise ValueError(f'{agent} 模型响应中途断开，请重试')
+            if 'Credit balance is too low' in diagnostics:
+                raise ValueError(f'{agent} 账户额度不足，请检查账户余额')
+            if 'ACCOUNT_SIGN_IN_REQUIRED' in diagnostics or 'MISSING_CREDENTIAL' in diagnostics:
+                raise ValueError(f'{agent} 命令行尚未完成模型认证，请登录或配置自定义 API')
+            raise ValueError(f'{agent} 生成提交信息失败，请检查 Agent 登录状态和配置（退出码 {result.returncode}）')
+        if agent == 'codex':
+            message = output.read_text(encoding='utf-8') if output.is_file() else ''
+        else:
+            message = result.stdout
+    if not message.strip():
+        raise ValueError(f'{agent} 没有返回提交信息')
+    return message.strip()
+
+
 def ai_complete(config, prompt):
+    if config.get('mode') == 'agent':
+        return agent_complete(prompt, config.get('followSource'))
     headers = {'Content-Type': 'application/json', 'User-Agent': 'git-panel/1.0'}
     messages = [{'role': 'user', 'content': prompt}]
     body = {'model': config['model'], 'max_tokens': 300, 'messages': messages}
@@ -1040,7 +1239,10 @@ def ai_complete(config, prompt):
         suffix = '/messages'
         headers['anthropic-version'] = '2023-06-01'
         if config['api_key']:
-            headers['x-api-key'] = config['api_key']
+            if config.get('auth_scheme') == 'bearer':
+                headers['Authorization'] = 'Bearer ' + config['api_key']
+            else:
+                headers['x-api-key'] = config['api_key']
         body['system'] = AI_SYSTEM
     else:
         suffix = '/chat/completions'
@@ -1101,7 +1303,7 @@ def staged_context(repo):
         }
 
 
-def draft(repo, context=None):
+def draft(repo, context=None, source=None):
     context = staged_context(repo) if context is None else context
     base = context['head'] or git_bytes(repo, ['hash-object', '-t', 'tree', '-w', '--stdin'], b'').decode().strip()
     revs = (base, context['tree'])
@@ -1109,7 +1311,10 @@ def draft(repo, context=None):
     if not patch:
         raise ValueError('请先暂存要提交的文件')
     config = ai_config()
-    limit = 12000 if urllib.parse.urlsplit(config['base_url']).hostname == 'api.groq.com' else 70000
+    if config.get('mode') == 'agent':
+        config['followSource'] = source
+    groq = config.get('mode') != 'agent' and urllib.parse.urlsplit(config['base_url']).hostname == 'api.groq.com'
+    limit = 12000 if groq else 70000
     if len(patch) > limit:
         summary = git(repo, 'diff', '--stat', *revs, '--')[:2000]
         patch = summary + '\n\n' + patch[:limit - len(summary)] + '\n[diff truncated]'
@@ -1165,7 +1370,7 @@ def action(data):
     if op in ('save_ai_config', 'test_ai_config'):
         config = validate_ai_config(data.get('config', {}))
         if op == 'test_ai_config':
-            return {'message': ai_complete(config, 'diff --git a/README.md b/README.md\n+更新使用说明')}
+            return {'message': ai_complete({**config, 'followSource': source}, 'diff --git a/README.md b/README.md\n+更新使用说明')}
         save_ai_config(config)
         return {'saved': True}
     if op == 'scan_directories':
@@ -1946,7 +2151,7 @@ def repo_push(repo, data=None):
     if staged:
         if not message:
             try:
-                message = draft(repo, context)
+                message = draft(repo, context, data.get('followSource'))
             except (ValueError, OSError) as exc:
                 raise ValueError(f'改动已暂存，但生成提交信息失败：{exc}') from None
         with repo_lock(repo):
@@ -2289,7 +2494,7 @@ def local_action(op, repo, data):
             return snapshot(repo)
         if op == 'draft':
             context = staged_context(repo)
-            return {'message': draft(repo, context), **context}
+            return {'message': draft(repo, context, data.get('followSource')), **context}
         if op == 'commit':
             state = snapshot(repo)
             if (not state['staged'] or not state['tree'] or state['tree'] != data.get('tree')
@@ -2554,6 +2759,13 @@ def static_asset(path):
     return file if file.is_file() else None
 
 
+def allowed_api_origin(origin, host):
+    """The web page's own origin, the DSH desktop scheme, or a DSH web localhost origin."""
+    if not origin or origin == 'http://' + host or origin == 'dsh-app://app':
+        return True
+    return re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]):\d+', origin) is not None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code='-', size='-'):
         # The page asks for `version` every second (hot reload); keep that out of the log.
@@ -2576,8 +2788,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def valid_origin(self):
         origin = self.headers.get('Origin')
-        return (not origin or origin == 'http://' + self.headers['Host']
-                or origin == 'dsh-app://app')
+        return allowed_api_origin(origin, self.headers['Host'])
 
     def do_GET(self):
         path = self.path.partition('?')[0]
@@ -2605,7 +2816,7 @@ class Handler(BaseHTTPRequestHandler):
                 not self.valid_origin()):
             self.reply(403, b'Forbidden')
             return
-        if origin == 'dsh-app://app':
+        if origin:
             self.cors_origin = origin
         try:
             size = int(self.headers.get('Content-Length', 0))
@@ -2631,7 +2842,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         origin = self.headers.get('Origin')
-        if (self.path != '/api' or not self.valid_host() or origin != 'dsh-app://app'):
+        if self.path != '/api' or not self.valid_host() or not origin or not self.valid_origin():
             self.reply(403, b'Forbidden')
             return
         self.send_response(204)
@@ -2717,6 +2928,115 @@ def install_launch_hook():
     return f'{status}：{path}'
 
 
+DSH_PLUGIN_NAME = '@local/git-panel-link'
+DSH_PLUGIN_DIR = ROOT / 'dsh-plugin'
+
+
+def dsh_web_profiles():
+    """DSH profiles whose bundle list includes the web surface (so the plugin can run)."""
+    profiles = []
+    try:
+        entries = sorted((DSH_HOME / 'profiles').iterdir())
+    except OSError:
+        return profiles
+    for directory in entries:
+        try:
+            if not directory.is_dir():
+                continue
+            manifest = json.loads((directory / 'package.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        bundles = (((manifest.get('dsh') or {}).get('profile') or {}).get('bundles')
+                   if isinstance(manifest, dict) else None)
+        if isinstance(bundles, list) and '@deepseek-ai/dsh-web-app' in bundles:
+            profiles.append(directory)
+    return profiles
+
+
+def link_dsh_plugin(profile):
+    """Point the profile's node_modules at this checkout's DSH plugin (copy on Windows)."""
+    target = DSH_PLUGIN_DIR.resolve()
+    parent = profile / 'node_modules' / '@local'
+    link = parent / 'git-panel-link'
+    parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        try:
+            if link.resolve() == target:
+                return
+        except OSError:
+            pass
+        link.unlink()
+    elif link.exists():
+        try:
+            name = json.loads((link / 'package.json').read_text(encoding='utf-8')).get('name')
+        except (OSError, ValueError, AttributeError):
+            name = None
+        if name != DSH_PLUGIN_NAME:
+            raise OSError('node_modules 中的同名路径不是 Git Panel 插件')
+        if link.is_dir() and not link.is_symlink():
+            shutil.rmtree(link)
+        else:
+            link.unlink()
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+    except OSError:
+        if not IS_WINDOWS:
+            raise
+        shutil.copytree(target, link)
+
+
+def install_dsh_plugin():
+    """Enable the bundled DSH client plugin in every web-capable DSH profile, once.
+
+    DSH discovers profile bundles from package.json's dsh.profile.bundles and
+    resolve them from the profile's node_modules. Its HMR watcher watches that
+    manifest, so a running DSH also picks the change up without a restart.
+    Returns a short status string for the log.
+    """
+    if not DSH_PLUGIN_DIR.is_dir():
+        return 'DSH 插件目录不存在，跳过'
+    profiles = dsh_web_profiles()
+    if not profiles:
+        return '未检测到 DeepSeek Harness，跳过 DSH 插件'
+    spec = 'link:' + DSH_PLUGIN_DIR.resolve().as_posix()
+    statuses = []
+    for directory in profiles:
+        try:
+            path = directory / 'package.json'
+            manifest = json.loads(path.read_text(encoding='utf-8'))
+            dependencies = manifest.get('dependencies')
+            if not isinstance(dependencies, dict):
+                dependencies = {}
+                manifest['dependencies'] = dependencies
+            changed = dependencies.get(DSH_PLUGIN_NAME) != spec
+            if changed:
+                dependencies[DSH_PLUGIN_NAME] = spec
+            bundle = ((manifest.get('dsh') or {}).get('profile') or {}).get('bundles')
+            # dsh_web_profiles() checked this shape, so it is a list here.
+            if DSH_PLUGIN_NAME not in bundle:
+                bundle.append(DSH_PLUGIN_NAME)
+                changed = True
+            if changed:
+                mode = path.stat().st_mode & 0o777
+                fd, temp = tempfile.mkstemp(dir=directory, prefix='.package.', suffix='.tmp')
+                try:
+                    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+                        handle.write('\n')
+                    os.chmod(temp, mode)
+                    os.replace(temp, path)
+                finally:
+                    try:
+                        os.unlink(temp)
+                    except OSError:
+                        pass
+            link_dsh_plugin(directory)
+            statuses.append(f'{directory.name}: 已启用' if changed else f'{directory.name}: 已是最新')
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            statuses.append(f'{directory.name}: 失败（{exc}）')
+    return 'DSH 插件：' + '；'.join(statuses)
+
+
 # ---------- hot reload ----------
 # web/dist/index.html: the page polls `version` (its mtime) and reloads itself after `npm run build`.
 # server.py: a watcher thread re-executes this process in place (same PID and port, so the
@@ -2779,6 +3099,8 @@ if __name__ == '__main__':
     parser.add_argument('--root', action='append', type=Path)
     parser.add_argument('--no-claude-hook', action='store_true',
                         help='不自动在 Claude Code 设置里注册 launch 钩子')
+    parser.add_argument('--no-dsh-plugin', action='store_true',
+                        help='不自动在 DeepSeek Harness 中启用 Git Panel 联动插件')
     parser.add_argument('--no-reload', action='store_true',
                         help='关闭热更新（不监视页面构建产物 / server.py 的改动）')
     args = parser.parse_args()
@@ -2786,11 +3108,17 @@ if __name__ == '__main__':
     DESKTOP_MODE = args.desktop
     ROOTS = args.root or []
     FALLBACK_ROOT = args.root[0] if args.root else ROOT
-    if not args.no_claude_hook and PORT == 4368:
-        try:
-            print('git-panel:', install_launch_hook(), file=sys.stderr, flush=True)
-        except Exception as exc:  # never keep the panel from starting
-            print('git-panel: 安装 launch 钩子失败：', exc, file=sys.stderr, flush=True)
+    if PORT == 4368:
+        if not args.no_claude_hook:
+            try:
+                print('git-panel:', install_launch_hook(), file=sys.stderr, flush=True)
+            except Exception as exc:  # never keep the panel from starting
+                print('git-panel: 安装 launch 钩子失败：', exc, file=sys.stderr, flush=True)
+        if not args.no_dsh_plugin:
+            try:
+                print('git-panel:', install_dsh_plugin(), file=sys.stderr, flush=True)
+            except Exception as exc:  # never keep the panel from starting
+                print('git-panel: 启用 DSH 插件失败：', exc, file=sys.stderr, flush=True)
     parser_reload = not getattr(args, 'no_reload', False)
     for attempt in range(40):  # after an in-place restart the old socket may still be closing
         try:

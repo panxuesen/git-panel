@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { call } from '../store'
 
 const dialog = ref<HTMLDialogElement>()
-const defaultConfig = () => ({ protocol: 'openai', base_url: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', api_key: '' })
+const defaultConfig = () => ({ mode: 'agent', protocol: 'openai', base_url: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', api_key: '' })
 const config = ref(defaultConfig())
 const busy = ref(false)
 const status = ref('')
@@ -41,34 +41,42 @@ async function submit(test: boolean) {
 <template>
   <button class="mini" @click="open">API 配置</button>
   <dialog ref="dialog" class="api-settings" aria-labelledby="api-settings-title">
-    <div id="api-settings-title" class="ask-title">AI API 配置</div>
-    <div class="ask-body">用于生成 Git 提交说明。生成时会将暂存的代码差异发送至所选 API。</div>
-    <div class="api-recommendation">
+    <div id="api-settings-title" class="ask-title">提交信息生成设置</div>
+    <div class="ask-body">默认跟随当前 Agent。也可以设置自定义 API，生成时会将暂存区差异发送给所选模型服务。</div>
+    <div v-if="config.mode === 'api'" class="api-recommendation">
       <span>推荐使用 Groq · GPT-OSS-120B（免费额度每日刷新，速度快）</span>
       <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申请 API Key ↗</a>
     </div>
     <form @submit.prevent="submit(false)">
       <div class="ask-fields">
-        <label class="ask-field">接口类型
-          <select v-model="config.protocol" :disabled="busy">
-            <option value="openai">OpenAI 兼容（Chat Completions）</option>
-            <option value="anthropic">Anthropic 兼容（Messages）</option>
+        <label class="ask-field">生成方式
+          <select v-model="config.mode" :disabled="busy">
+            <option value="agent">跟随当前 Agent</option>
+            <option value="api">自定义 API</option>
           </select>
         </label>
-        <label class="ask-field">Base URL
-          <input v-model.trim="config.base_url" required type="url" placeholder="https://openrouter.ai/api/v1" :disabled="busy">
-        </label>
-        <label class="ask-field">模型 ID
-          <input v-model.trim="config.model" required placeholder="openrouter/free" :disabled="busy">
-        </label>
-        <label class="ask-field">API Key（免密接口可留空）
-          <input v-model="config.api_key" type="password" autocomplete="off" :disabled="busy">
-        </label>
+        <template v-if="config.mode === 'api'">
+          <label class="ask-field">接口类型
+            <select v-model="config.protocol" :disabled="busy">
+              <option value="openai">OpenAI 兼容（Chat Completions）</option>
+              <option value="anthropic">Anthropic 兼容（Messages）</option>
+            </select>
+          </label>
+          <label class="ask-field">Base URL
+            <input v-model.trim="config.base_url" required type="url" placeholder="https://openrouter.ai/api/v1" :disabled="busy">
+          </label>
+          <label class="ask-field">模型 ID
+            <input v-model.trim="config.model" required placeholder="openrouter/free" :disabled="busy">
+          </label>
+          <label class="ask-field">API Key（免密接口可留空）
+            <input v-model="config.api_key" type="password" autocomplete="off" :disabled="busy">
+          </label>
+        </template>
       </div>
       <div v-if="status" class="ask-body" :style="{ color: error ? '#ff9292' : undefined }" role="status">{{ status }}</div>
       <div class="ask-actions">
         <button type="button" :disabled="busy" @click="dialog?.close()">关闭</button>
-        <button type="button" :disabled="busy || !config.model || !config.base_url" @click="submit(true)">{{ busy ? '处理中…' : '测试连接' }}</button>
+        <button type="button" :disabled="busy || (config.mode === 'api' && (!config.model || !config.base_url))" @click="submit(true)">{{ busy ? '处理中…' : '测试连接' }}</button>
         <button type="submit" class="primary" :disabled="busy">保存</button>
       </div>
     </form>

@@ -51,6 +51,7 @@ async function build() {
     const from = path.join(root, 'web', name)
     if (fs.existsSync(from)) fs.cpSync(from, path.join(web, name), { recursive: true })
   }
+  fs.cpSync(path.join(root, 'dsh-plugin'), path.join(runtime, 'dsh-plugin'), { recursive: true })
   // A compatible precompiled helper avoids a Swift build at every fresh install.
   if (platform === 'darwin' && process.platform === 'darwin' && arch === process.arch) {
     run('swiftc', ['-O', path.join(runtime, 'claude-session.swift'), '-o', path.join(runtime, 'claude-session')])

@@ -1,7 +1,7 @@
 {
   "name": "git-panel-desktop",
   "productName": "Git Panel",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Git Panel desktop application",
   "license": "MIT",

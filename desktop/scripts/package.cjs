@@ -52,9 +52,11 @@ async function build() {
     if (fs.existsSync(from)) fs.cpSync(from, path.join(web, name), { recursive: true })
   }
   fs.cpSync(path.join(root, 'dsh-plugin'), path.join(runtime, 'dsh-plugin'), { recursive: true })
-  // A compatible precompiled helper avoids a Swift build at every fresh install.
-  if (platform === 'darwin' && process.platform === 'darwin' && arch === process.arch) {
-    run('swiftc', ['-O', path.join(runtime, 'claude-session.swift'), '-o', path.join(runtime, 'claude-session')])
+  // Build the helper for the packaged architecture, including macOS cross-builds.
+  if (platform === 'darwin' && process.platform === 'darwin') {
+    const swiftArch = arch === 'x64' ? 'x86_64' : 'arm64'
+    run('swiftc', ['-O', '-target', `${swiftArch}-apple-macos12.0`,
+      path.join(runtime, 'claude-session.swift'), '-o', path.join(runtime, 'claude-session')])
   }
   for (const name of ['package.json', 'main.cjs', 'preload.cjs', 'startup.html', 'startup.css', 'startup.js']) {
     fs.copyFileSync(path.join(desktop, name), path.join(appSource, name))

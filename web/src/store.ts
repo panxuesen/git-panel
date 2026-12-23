@@ -2,7 +2,7 @@
 import { reactive } from 'vue'
 import { prefs, sessionPrefs, readJson } from './lib/storage'
 import { baseName } from './lib/format'
-import type { CommitDetail, DiffView, Repo, Scope, Snapshot } from './lib/types'
+import type { CommitDetail, DiffView, FileDraft, Repo, Scope, Snapshot } from './lib/types'
 
 export const app = reactive({
   state: null as Snapshot | null,     // the selected repository, in full
@@ -27,6 +27,7 @@ export const app = reactive({
   batch: { key: '', done: 0, total: 0 },
   activeKey: '',                      // marks the file row whose diff is open
   diff: null as DiffView | null,
+  fileDrafts: new Map<string, FileDraft>(),
   // Default is 合并 (unified). Only a click on 并排 / 合并 is remembered.
   diffMode: (prefs.getItem('gp-diff-view') || 'unified') as 'unified' | 'split',
   openCommits: new Map<string, CommitDetail>(),  // hash -> detail (expanded rows)

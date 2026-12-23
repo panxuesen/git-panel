@@ -208,6 +208,36 @@ class GitOperations(unittest.TestCase):
         result = self.op('stash_pop')
         self.assertEqual(len(result['files']), 2)
 
+    def test_file_view_blame_and_safe_save(self):
+        file = self.repo / 'example.txt'
+        file.write_bytes(b'first\r\nsecond\r\n')
+        commit = self.commit_file('other\n')
+        opened = self.op('read_file', path=file.name)
+        self.assertTrue(opened['editable'])
+        self.assertEqual(self.op('blame', source='file', side='new', line=1, path=file.name,
+                                 revision=opened['revision'])['hash'], commit)
+        edited = self.op('write_file', path=file.name, revision=opened['revision'], content='first\nchanged\n')
+        self.assertEqual(file.read_bytes(), b'first\r\nchanged\r\n')
+        self.assertEqual(edited['snapshot']['files'][0]['path'], file.name)
+        self.assertTrue(self.op('blame', source='file', side='new', line=2, path=file.name)['uncommitted'])
+        self.assertEqual(self.op('blame', source='file', side='new', line=2, path=file.name,
+                                 content='inserted\nfirst\nchanged\n')['hash'], commit)
+        with self.assertRaisesRegex(ValueError, '已被其他程序修改'):
+            self.op('write_file', path=file.name, revision=opened['revision'], content='stale')
+        self.assertEqual(file.read_bytes(), b'first\r\nchanged\r\n')
+
+    def test_file_view_untracked_and_non_utf8(self):
+        self.commit_file('tracked\n')
+        file = self.write('untracked\n', 'new.txt')
+        self.assertTrue(self.op('blame', source='file', side='new', line=1, path=file.name)['uncommitted'])
+        file.write_bytes(b'\xff\xfe')
+        opened = self.op('read_file', path=file.name)
+        self.assertFalse(opened['editable'])
+        with self.assertRaisesRegex(ValueError, '不是可编辑'):
+            self.op('write_file', path=file.name, revision=opened['revision'], content='new')
+        with self.assertRaises(ValueError):
+            self.op('write_file', path='../outside', revision=opened['revision'], content='new')
+
     def test_version_rollback_and_blame(self):
         first = self.commit_file('first\n')
         self.commit_file('second\n')

@@ -63,7 +63,7 @@ export async function refreshRepos(result?: any, refreshScan = false) {
   app.repos = result.repos
   const scopeChanged = previous !== scopeKey(app.scope)
   if (scopeChanged) { app.filter = ''; app.message = ''; app.generatedMessage = null }
-  if (!app.repos.some(r => r.path === app.repo) || scopeChanged) {
+  if (!app.repos.some(r => r.path === app.repo) || (scopeChanged && !app.scope!.all)) {
     app.message = ''
     app.generatedMessage = null
     app.repo = app.repos.find(r => r.path === app.scope!.project)?.path || app.repos[0]?.path || ''
@@ -82,14 +82,50 @@ export async function listRepoDir(repo: string, path: string): Promise<TreeEntry
 
 export async function openRepoFile(repo: string, path: string) {
   const key = 'file:' + repo + ':' + path
+  if (app.activeKey !== key) app.diff = null
   app.activeKey = key
   const result = await call<FileContent>('read_file', { repo, path })
   if (app.activeKey !== key || app.repo !== repo) return
+  showRepoFile(repo, path, result)
+}
+
+function showRepoFile(repo: string, path: string, result: FileContent) {
   app.diff = {
-    title: path, sub: baseName(repo) + ' · 文件内容', fileView: true,
-    content: result.content, binary: result.binary, tooLarge: result.tooLarge, size: result.size,
+    title: path, sub: baseName(repo) + ' · 文件内容', fileView: true, ...result,
+    blame: { source: 'file', repo, path, revision: result.revision },
   }
 }
+
+export function beginRepoFileEdit() {
+  const file = app.diff
+  if (!file?.fileView || !file.editable || !file.revision) return
+  if (app.fileDrafts.has(app.activeKey)) return
+  const original = (file.content || '').replace(/\r\n|\r/g, '\n')
+  app.fileDrafts.set(app.activeKey, { original, content: original, revision: file.revision })
+}
+
+export const editChangedFile = run(async () => {
+  const view = app.diff, ctx = view?.blame
+  if (!ctx || view?.fileView || !['staged', 'worktree', 'untracked'].includes(ctx.source)) return
+  // Load the current working file, never the staged blob or a historical version.
+  const result = await call<FileContent>('read_file', { repo: ctx.repo, path: ctx.path })
+  if (!result.editable || !result.revision) throw new Error('该文件不是可编辑的 UTF-8 文本或文件过大')
+  if (app.repo !== ctx.repo || app.diff !== view) return
+  app.activeKey = 'file:' + ctx.repo + ':' + ctx.path
+  showRepoFile(ctx.repo, ctx.path, result)
+  beginRepoFileEdit()
+})
+
+export const saveRepoFile = run(async () => {
+  const key = app.activeKey, view = app.diff, draft = app.fileDrafts.get(key)
+  if (!view?.fileView || !view.blame || !draft) return
+  const { repo, path } = view.blame
+  const result = await call<{ file: FileContent; snapshot: Snapshot }>('write_file', { repo, path, revision: draft.revision, content: draft.content })
+  app.fileDrafts.delete(key)
+  updateRepo(result.snapshot)
+  if (app.repo === repo && app.activeKey === key) showRepoFile(repo, path, result.file)
+  notice('已保存 ' + path, true)
+})
 
 export function setDiffMode(mode: 'unified' | 'split') {
   app.diffMode = mode

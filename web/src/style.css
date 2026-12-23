@@ -231,6 +231,22 @@ table.diff td.code{color:#d4d4d4}
 table.file-content{table-layout:auto;width:max-content;min-width:100%}
 table.file-content td.n{position:sticky;left:0;background:#0f1416;border-right:1px solid var(--line);min-width:42px}
 table.file-content td.code{white-space:pre;overflow-wrap:normal;min-width:max-content;padding-right:24px}
+.file-tools{display:flex;align-items:center;gap:6px;flex:none;font-size:11px}
+.file-editor{position:relative;display:flex;height:100%;min-height:180px;overflow:hidden;font:12px/18px var(--mono)}
+.file-editor .file-editor-anchor{position:absolute;left:43px;height:18px;line-height:18px;z-index:2;margin:0;background:#172126;pointer-events:auto}
+.file-editor-gutter{flex:none;min-width:42px;overflow:hidden;background:#0f1416;border-right:1px solid var(--line);color:#7d8f95;text-align:right;user-select:none}
+.file-editor-gutter pre{margin:0;padding:6px 8px;font:inherit}
+/* The textarea handles native editing, selection and scrolling. Its transparent text
+   sits over an identically sized highlighted copy of the current draft. */
+.file-editor-code{position:relative;flex:1;min-width:0;overflow:hidden;background:#11191d}
+.file-editor-highlight,.file-editor textarea{position:absolute;inset:0;margin:0;padding:6px 8px;border:0;font:inherit;white-space:pre;tab-size:2;letter-spacing:normal;font-variant-ligatures:none;font-kerning:none}
+.file-editor-highlight{width:max-content;min-width:100%;color:#d4d4d4;pointer-events:none;user-select:none}
+.file-editor-highlight .hl-h,.file-editor-highlight .hl-b{font-weight:inherit}
+.file-editor textarea{width:100%;height:100%;border-radius:0;box-shadow:none;resize:none;outline:none;background:transparent;color:transparent;caret-color:#d4d4d4;overflow:auto}
+.file-editor textarea::selection{background:#5a89b066;color:transparent}
+.file-editor-code.composing textarea{color:#d4d4d4;background:#11191d}
+.file-editor-code.composing textarea::selection{color:#d4d4d4}
+
 /* syntax colours: VS Code Dark+ */
 .hl-com{color:#6a9955}.hl-str{color:#ce9178}.hl-num{color:#b5cea8}.hl-kw{color:#569cd6}.hl-ctl{color:#c586c0}
 .hl-fn{color:#dcdcaa}.hl-type{color:#4ec9b0}.hl-var,.hl-key,.hl-attr{color:#9cdcfe}.hl-re{color:#d16969}

@@ -797,13 +797,50 @@ def read_repo_file(repo, value):
     full = repo_child(repo, value)
     if not full.is_file():
         raise ValueError('文件不存在或已变化')
+    with full.open('rb') as handle:
+        data = handle.read(MAX_FILE_VIEW + 1)
     size = full.stat().st_size
-    if size > MAX_FILE_VIEW:
-        return {'content': '', 'tooLarge': True, 'binary': False, 'size': size}
-    data = full.read_bytes()
-    binary = b'\x00' in data[:8192]
-    return {'content': '' if binary else data.decode('utf-8', 'replace'),
-            'tooLarge': False, 'binary': binary, 'size': size}
+    if len(data) > MAX_FILE_VIEW:
+        return {'content': '', 'tooLarge': True, 'binary': False, 'size': size, 'editable': False}
+    binary = b'\x00' in data
+    try:
+        content = '' if binary else data.decode('utf-8')
+        editable = not binary
+    except UnicodeDecodeError:
+        content = data.decode('utf-8', 'replace')
+        editable = False
+    return {'content': content, 'tooLarge': False, 'binary': binary, 'size': len(data),
+            'editable': editable, 'revision': hashlib.sha256(data).hexdigest()}
+
+
+def encode_file_content(content, original):
+    if not isinstance(content, str) or '\x00' in content:
+        raise ValueError('无效的文件内容')
+    # Textareas use LF internally. Retain the file's existing newline convention.
+    newline = re.search(r'\r\n|\r|\n', original)
+    if newline and newline.group() != '\n':
+        content = content.replace('\r\n', '\n').replace('\r', '\n').replace('\n', newline.group())
+    encoded = content.encode('utf-8')
+    if len(encoded) > MAX_FILE_VIEW:
+        raise ValueError('编辑后的文件超过 2 MB')
+    return encoded
+
+
+def save_repo_file(repo, data):
+    path, revision, content = data.get('path'), data.get('revision'), data.get('content')
+    full = repo_child(repo, path)
+    if not full.is_file() or full != Path(repo).resolve() / Path(path):
+        raise ValueError('文件不存在或已变化')
+    if not isinstance(revision, str):
+        raise ValueError('无效的文件版本')
+    original = read_repo_file(repo, path)
+    if not original['editable']:
+        raise ValueError('该文件不是可编辑的 UTF-8 文本或文件过大')
+    if original.get('revision') != revision:
+        raise ValueError('文件已被其他程序修改，请重新读取后再保存')
+    encoded = encode_file_content(content, original['content'])
+    write_atomic_bytes(full, encoded)
+    return {'file': read_repo_file(repo, path), 'snapshot': snapshot(repo)}
 
 
 def resolve_commit(repo, value):
@@ -870,6 +907,22 @@ def blame_line(repo, data):
             rev, path = parents[0], files[path]['old'] or path
         else:
             rev = commit
+    elif source == 'file':
+        full = repo_child(repo, path)
+        if side != 'new' or not full.is_file():
+            raise ValueError('无效的文件行')
+        current = read_repo_file(repo, path)
+        if current['binary'] or current['tooLarge']:
+            raise ValueError('该文件无法读取行提交信息')
+        if data.get('revision') and data['revision'] != current.get('revision'):
+            raise ValueError('文件已变化，请重新读取')
+        if 'content' in data:
+            contents = encode_file_content(data['content'], current['content'])
+        entry = next((f for f in status_files(repo) if f['path'] == path), None)
+        if not has_head(repo) or not git(repo, 'ls-files', '--error-unmatch', '--', path, ok=(0, 1)).strip():
+            return {'uncommitted': True, 'staged': False}
+        if entry and entry['code'].startswith('A'):
+            return {'uncommitted': True, 'staged': entry['code'] == 'A '}
     elif source in ('worktree', 'staged', 'untracked'):
         files = {f['path']: f for f in status_files(repo)}
         if path not in files:
@@ -1329,7 +1382,7 @@ NETWORK = {'fetch', 'fetch_all', 'pull', 'sync_branch', 'push', 'push_all', 'for
 LOCAL_WRITES = {'stage', 'unstage', 'discard', 'commit', 'checkout', 'checkout_remote', 'stash', 'stash_file', 'stash_pop',
                 'rollback', 'reset_hard', 'checkout_commit', 'set_remote', 'remove_remote', 'create_branch', 'rename_branch', 'delete_branch', 'set_identity',
                 'conflict_resolve', 'conflict_take', 'conflict_reset', 'conflict_mark',
-                'merge_abort', 'merge_commit'}
+                'merge_abort', 'merge_commit', 'write_file'}
 WRITES = NETWORK | LOCAL_WRITES | {'draft'}
 REPO_LOCKS = {}
 
@@ -2400,6 +2453,8 @@ def local_action(op, repo, data):
             return list_repo_dir(repo, data.get('path', ''))
         if op == 'read_file':
             return read_repo_file(repo, data.get('path'))
+        if op == 'write_file':
+            return save_repo_file(repo, data)
         if op == 'diff':
             path = data.get('path')
             current = {f['path']: f for f in status_files(repo)}

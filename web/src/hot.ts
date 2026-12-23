@@ -95,7 +95,7 @@ let hotTimer = 0
 const SCROLLERS = ['repo-list', 'files', 'history', 'diff-view']
 
 function hotIdle() {
-  if (app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || document.querySelector('dialog[open]')) return false
+  if (app.fileDrafts.size || app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || document.querySelector('dialog[open]')) return false
   const a = document.activeElement as HTMLInputElement | null
   // Typing in the filter or the message box: wait until focus leaves it.
   if (a && a.matches('textarea, input:not([type=hidden])') && a.value) return false
@@ -191,5 +191,8 @@ export async function startBackground() {
   checkProject()
   watchStatus()
   addEventListener('focus', () => { checkProject(); watchStatus() })
+  addEventListener('beforeunload', event => {
+    if ([...app.fileDrafts.values()].some(d => d.content !== d.original)) { event.preventDefault(); event.returnValue = '' }
+  })
   document.addEventListener('visibilitychange', () => { checkProject(); watchStatus() })
 }

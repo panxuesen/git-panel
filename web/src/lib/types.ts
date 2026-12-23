@@ -1,7 +1,8 @@
 // Shapes of what server.py returns. Only the fields the page reads are listed.
 export interface FileEntry { code: string; path: string; old: string }
 export interface TreeEntry { name: string; path: string; kind: 'dir' | 'file' }
-export interface FileContent { content: string; binary: boolean; tooLarge: boolean; size: number }
+export interface FileContent { content: string; binary: boolean; tooLarge: boolean; size: number; editable: boolean; revision?: string }
+export interface FileDraft { content: string; original: string; revision: string }
 export interface Branch {
   name: string; upstream: string; upstreamRef: string; remote: string; track: string
   current: boolean; elsewhere: string; date: string
@@ -50,7 +51,7 @@ export interface CommitDetail {
   refs: string; message: string; parents: string[]; files: CommitFile[]
   additions: number; deletions: number; web: string
 }
-export interface BlameCtx { source: string; path: string; repo: string; commit?: string }
+export interface BlameCtx { source: string; path: string; repo: string; commit?: string; revision?: string }
 export interface ConflictSegment {
   type: 'text' | 'conflict'; line: number; lines: string[]; index: number
   ours: string[]; theirs: string[]; base: string[] | null
@@ -64,7 +65,7 @@ export interface ConflictView {
 export interface DiffView {
   title: string; sub?: string
   patch?: string; partial?: boolean; binary?: boolean; tooLarge?: boolean
-  content?: string; fileView?: boolean; size?: number
+  content?: string; fileView?: boolean; size?: number; editable?: boolean; revision?: string
   blame?: BlameCtx
   conflict?: ConflictView
 }

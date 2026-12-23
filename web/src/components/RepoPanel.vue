@@ -54,7 +54,10 @@ function treeFor(repo: string) {
 function childEntries(repo: string, path: string) { return treeFor(repo).entries.get(path) || [] }
 async function toggleTree(r: Repo) {
   const tree = treeFor(r.path)
-  if (tree.open.has('')) { tree.open.delete(''); return }
+  if (app.repo !== r.path) {
+    await selectRepo(r.path)
+    if (app.repo !== r.path || app.state?.path !== r.path) return
+  } else if (tree.open.has('')) { tree.open.delete(''); return }
   tree.open.add('')
   if (!tree.loaded.has('')) await loadDir(r.path, '')
 }

@@ -178,6 +178,9 @@ section[data-collapsed] #notice[data-more]::after{content:'+' attr(data-more) ' 
    over the title's right edge, so they never move labels, author or date columns. */
 .g-title-cell{position:relative;flex:1 100 auto;min-width:3em;align-self:stretch;display:flex;align-items:center;overflow:visible}
 .g-title{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-title[role="button"]{cursor:pointer}
+.g-title[role="button"]:hover{color:var(--accent)}
+.g-title[role="button"]:focus-visible{outline:2px solid #73dfbdb8;outline-offset:2px;border-radius:3px}
 .g-author{flex:none;color:var(--muted);font-size:11.5px;white-space:nowrap;min-width:3em;text-align:right}
 /* fixed width so the dates line up in a column on the right */
 .g-branch{flex:0 0 auto;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--lane,#5aa9ff) 75%,var(--muted));font:11px var(--mono);opacity:.9}
@@ -268,8 +271,9 @@ td.blank{background:repeating-linear-gradient(-45deg,#141a1c,#141a1c 4px,#11171a
 table.diff:not(.cf-table) td.code{cursor:text}
 table.diff tr.blame-on td{box-shadow:inset 0 1px #ffffff10,inset 0 -1px #ffffff10}
 table.diff tr.blame-on td.code:not(.add):not(.del){background:#172126}
-.blame{display:inline-block;max-width:100%;vertical-align:top;margin-left:2.5em;color:#7d8f95;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none;cursor:default;border-radius:3px;padding:0 3px;transition:color .12s,background .12s}
+.blame{display:inline-block;max-width:100%;vertical-align:top;margin-left:2.5em;color:#7d8f95;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none;cursor:pointer;border-radius:3px;padding:0 3px;transition:color .12s,background .12s}
 .blame:not(.loading):hover{color:#a9bcc1;background:#ffffff0d}
+.blame:not(.loading):focus-visible{outline:2px solid #73dfbdb8;outline-offset:2px}
 /* Line blame card: who changed the line, when, on which branch, and the full message. */
 .blame-card{position:fixed;z-index:25;display:none;width:380px;max-width:calc(100vw - 20px);box-sizing:border-box;
   background:linear-gradient(180deg,#1c282c,#172125);border:1px solid #34474d;border-radius:10px;

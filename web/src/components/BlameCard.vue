@@ -1,12 +1,11 @@
 <script setup lang="ts">
 /* Card for the line blame tag in the 差异 panel ("作者，时间 · 分支 · 描述" at the end of a
-   clicked line). It replaces the browser's own title tooltip, which waits about a second and
-   cannot be styled: this one opens 150 ms after the pointer reaches the tag, stays while the
-   pointer is on the card (so the hash can be copied), and closes shortly after it leaves. */
-import { computed, nextTick, ref, watch } from 'vue'
+   clicked line). Clicking the description opens the card; clicking it again, clicking
+   elsewhere, pressing Esc or scrolling closes it. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { absolute, relative } from '../lib/format'
 import { notice } from '../store'
-import { blameCard, keepBlame, scheduleBlameHide } from '../ui/blameCard'
+import { blameCard, hideBlame } from '../ui/blameCard'
 
 const card = ref<HTMLElement>()
 const style = ref<Record<string, string>>({})
@@ -33,10 +32,19 @@ async function place() {
   style.value = { display: 'block', left: left + 'px', top: top + 'px' }
 }
 watch(() => [blameCard.info, blameCard.anchor], () => { if (blameCard.info) place(); else style.value = {} })
+
+function onDocClick(event: MouseEvent) {
+  if (!blameCard.info) return
+  const target = event.target as Node
+  if (card.value?.contains(target) || blameCard.anchor?.contains(target)) return
+  hideBlame()
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 </script>
 
 <template>
-  <div class="blame-card" ref="card" role="tooltip" :style="style" @mouseenter="keepBlame" @mouseleave="scheduleBlameHide">
+  <div class="blame-card" ref="card" role="tooltip" :style="style">
     <template v-if="b">
       <template v-if="b.uncommitted">
         <div class="bc-pending">{{ b.staged ? '已暂存，尚未提交' : '尚未提交的改动' }}</div>

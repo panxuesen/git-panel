@@ -7,7 +7,7 @@ import { LANE_W, laneX, layoutGraph, moreRefsTitle, refItems, rowDot, rowLines, 
 import type { Commit } from '../lib/types'
 import { app, graphBranch } from '../store'
 import { usePanel } from '../ui/panel'
-import { hideTip, scheduleHide, scheduleTip } from '../ui/tip'
+import { hideTip, toggleTip } from '../ui/tip'
 import FilePath from './FilePath.vue'
 
 const { open, toggle } = usePanel('graph')
@@ -37,7 +37,12 @@ function rollbackTitle(c: Commit) {
   return isHeadCommit(c) ? '当前就在这个提交，无需回滚' : detached.value ? '正在查看旧版本，请先回到分支再回滚'
     : '回滚（git restore --source ' + c.short + ' --worktree -- .）：把工作区代码恢复到此版本，多出来的改动会成为待提交的变更'
 }
-function onEnter(e: MouseEvent, hash: string) { scheduleTip(e.currentTarget as HTMLElement, () => detail(hash)) }
+function onTitleClick(event: Event, hash: string) {
+  event.stopPropagation()
+  const anchor = event.currentTarget as HTMLElement
+  const row = anchor.closest('.graph-row') as HTMLElement | null
+  if (row) void toggleTip(row, anchor, () => detail(hash))
+}
 
 // Indent each expanded file list to the left edge of its commit's title, so files never sit
 // left of (outdented from) the commit they belong to.
@@ -62,14 +67,13 @@ defineExpose({ alignCommitFiles })
     <div class="head">
       <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>提交图</button>
-      <small class="push hint-text">点击提交展开文件，悬停看详情</small>
+      <small class="push hint-text">点击提交展开文件，点击描述看详情</small>
     </div>
     <div id="history" ref="box" class="scroll" aria-label="提交图" @scroll="hideTip">
       <p v-if="app.state && !layout.length" class="empty">暂无提交</p>
       <template v-for="g in layout" :key="g.commit.hash">
         <div class="graph-row" :class="{ open: app.openCommits.has(g.commit.hash), viewing: detached && isHeadCommit(g.commit) }"
-             tabindex="0" :data-hash="g.commit.hash" @click="toggleCommit(g.commit.hash)" @keydown.enter="toggleCommit(g.commit.hash)"
-             @mouseenter="onEnter($event, g.commit.hash)" @mouseleave="scheduleHide">
+             tabindex="0" :data-hash="g.commit.hash" @click="toggleCommit(g.commit.hash)" @keydown.enter="toggleCommit(g.commit.hash)">
           <span class="graph-rail" :style="{ width: width + 'px' }">
             <svg class="graph-svg" :width="width" :height="ROW_H" :viewBox="`0 0 ${width} ${ROW_H}`" aria-hidden="true">
               <path v-for="(l, i) in rowLines(g)" :key="i" :d="l.d" :stroke="l.color" stroke-width="1.6" fill="none" stroke-linecap="round" />
@@ -78,7 +82,10 @@ defineExpose({ alignCommitFiles })
           </span>
           <span v-if="detached && isHeadCommit(g.commit)" class="ref ref-current ref-viewing">查看中</span>
           <span class="g-title-cell">
-            <span class="g-title">{{ g.commit.title }}</span>
+            <span class="g-title" role="button" tabindex="0" title="点击查看提交详情"
+                  @click="onTitleClick($event, g.commit.hash)"
+                  @keydown.enter.prevent.stop="onTitleClick($event, g.commit.hash)"
+                  @keydown.space.prevent.stop="onTitleClick($event, g.commit.hash)">{{ g.commit.title }}</span>
             <span class="g-actions">
               <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
                       :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>

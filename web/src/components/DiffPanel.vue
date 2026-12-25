@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { beginRepoFileEdit, editChangedFile, saveRepoFile, setDiffMode } from '../actions'
 import { relative } from '../lib/format'
-import { hideBlame, scheduleBlameHide, scheduleBlameShow } from '../ui/blameCard'
+import { hideBlame, toggleBlame } from '../ui/blameCard'
 import { colDrag, onColDragEnd } from '../ui/colDrag'
 import { parsePatch } from '../lib/patch'
 import { painter } from '../lib/syntax'
@@ -25,18 +25,6 @@ const composing = ref(false)
 const editorAnchor = ref<HTMLElement>()
 const editorBlame = ref<any>(null)
 let editorBlameLine = 0, editorBlameToken = 0
-let pointerX = NaN, pointerY = NaN
-let actualMove: MouseEvent | null = null
-function trackPointer(event: MouseEvent) {
-  actualMove = event.type === 'mousemove' && (event.clientX !== pointerX || event.clientY !== pointerY) ? event : null
-  pointerX = event.clientX
-  pointerY = event.clientY
-}
-// A DOM insertion can dispatch mouseenter beneath a stationary pointer. Only
-// coordinates changed by real pointer movement are allowed to open the details.
-function movedOntoSummary(event: MouseEvent) {
-  return event.type === 'mousemove' ? actualMove === event : event.clientX !== pointerX || event.clientY !== pointerY
-}
 const draft = computed(() => d.value?.fileView ? app.fileDrafts.get(app.activeKey) : undefined)
 const dirty = computed(() => !!draft.value && draft.value.content !== draft.value.original)
 const editorLines = computed(() => (draft.value?.content || '').split('\n'))
@@ -60,7 +48,7 @@ function clearEditorBlame() {
   editorBlameLine = 0
   editorBlameToken++
   editorBlame.value = null
-  scheduleBlameHide()
+  hideBlame()
 }
 function syncEditorScroll() {
   if (!editor.value) return
@@ -94,8 +82,14 @@ async function editorClick(event: MouseEvent) {
     editorBlame.value = info.uncommitted ? info : { ...info, branch: graphBranch.map.get(info.hash) || info.branch }
   } catch (_) { /* a stale edit or a line without history has no summary */ }
 }
-function showEditorBlame(event: MouseEvent) {
-  if (editorAnchor.value && editorBlame.value && movedOntoSummary(event)) scheduleBlameShow(editorAnchor.value, editorBlame.value)
+function toggleEditorBlame() {
+  if (editorAnchor.value && editorBlame.value) toggleBlame(editorAnchor.value, editorBlame.value)
+}
+function editorBlameKey(event: KeyboardEvent) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  event.stopPropagation()
+  toggleEditorBlame()
 }
 function editorKey(event: KeyboardEvent) {
   clearEditorBlame()
@@ -148,9 +142,10 @@ const hasTable = computed(() => body.value.kind === 'table' || body.value.kind =
 
 /* ---------- line blame (click a line in the diff, like GitLens) ----------
    Clicking a code line asks the server who last changed it (git blame on the version shown on
-   that side) and writes "作者，时间 · 分支 · 描述" at the end of the line; hovering it shows the
-   full message. Clicking the line again, or Esc, hides it. The table is v-html, so the blame
-   tag is added to the DOM directly and goes away whenever the table is re-rendered. */
+   that side) and writes "作者，时间 · 分支 · 描述" at the end of the line; clicking that
+   description shows the full message. Clicking the line again, or Esc, hides it. The table is
+   v-html, so the blame tag is added to the DOM directly and goes away whenever the table is
+   re-rendered. */
 const blameCache = new Map<string, any>()
 let blameToken = 0
 function blameText(b: any) {
@@ -201,10 +196,16 @@ async function showLine(target0: HTMLElement) {
     tag.classList.toggle('pending', !!b.uncommitted)
     tag.textContent = blameText(b)
     tag.setAttribute('aria-label', blameText(b))
-    const show = (event: MouseEvent) => { if (movedOntoSummary(event)) scheduleBlameShow(tag, b) }
-    tag.onmouseenter = show
-    tag.onmousemove = show
-    tag.onmouseleave = scheduleBlameHide
+    tag.tabIndex = 0
+    tag.setAttribute('role', 'button')
+    tag.title = '点击查看提交详情'
+    tag.onclick = (event) => { event.stopPropagation(); toggleBlame(tag, b) }
+    tag.onkeydown = (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      event.stopPropagation()
+      toggleBlame(tag, b)
+    }
   } catch (err) {
     if (token !== blameToken || !tag.isConnected) return
     tag.classList.remove('loading')
@@ -318,15 +319,11 @@ onBeforeUnmount(offDragEnd)
 onMounted(() => {
   if (view.value) ro.observe(view.value)
   document.addEventListener('keydown', onEsc)
-  document.addEventListener('mousemove', trackPointer, true)
-  document.addEventListener('mousedown', trackPointer, true)
   map.value?.addEventListener('wheel', onMapWheel, { passive: false })
 })
 onBeforeUnmount(() => {
   ro.disconnect()
   document.removeEventListener('keydown', onEsc)
-  document.removeEventListener('mousemove', trackPointer, true)
-  document.removeEventListener('mousedown', trackPointer, true)
 })
 defineExpose({ redrawSoon })
 </script>
@@ -361,7 +358,8 @@ defineExpose({ redrawSoon })
         <ConflictEditor v-else-if="body.kind === 'conflict'" :v="d!.conflict!" />
         <div v-else-if="body.kind === 'editor' && draft" class="file-editor">
           <span v-show="editorBlame" ref="editorAnchor" class="blame file-editor-anchor" :class="{ pending: editorBlame?.uncommitted }"
-                @mouseenter="showEditorBlame" @mousemove="showEditorBlame" @mouseleave="scheduleBlameHide">{{ editorBlame ? blameText(editorBlame) : '' }}</span>
+                role="button" tabindex="0" title="点击查看提交详情"
+                @click.stop="toggleEditorBlame" @keydown="editorBlameKey">{{ editorBlame ? blameText(editorBlame) : '' }}</span>
           <div class="file-editor-gutter"><pre ref="gutter" aria-hidden="true">{{ lineNumbers }}</pre></div>
           <div class="file-editor-code" :class="{ composing }">
             <div ref="editorHighlight" class="file-editor-highlight" aria-hidden="true" v-html="highlightedEditor"></div>

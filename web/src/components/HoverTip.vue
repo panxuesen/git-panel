@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { absolute, relative } from '../lib/format'
 import { notice } from '../store'
-import { hideTip, keepTip, scheduleHide, tip } from '../ui/tip'
+import { hideTip, tip } from '../ui/tip'
 
 const card = ref<HTMLElement>()
 const style = ref<Record<string, string>>({})
@@ -16,7 +16,7 @@ function copy() {
 }
 
 // Prefer unused space after or before the visible commit list. In a long list,
-// keep the hovered row and three neighboring commits on either side uncovered.
+// keep the selected row and three neighboring commits on either side uncovered.
 async function place() {
   const row = tip.row, el = card.value
   const history = row?.closest<HTMLElement>('#history')
@@ -61,7 +61,6 @@ async function place() {
   const maxHeight = Math.max(0, available(selected))
   if (maxHeight < 40) { hideTip(); return }
   const top = selected.above ? selected.end - Math.min(height, maxHeight) : selected.start
-  tip.far = true
   style.value = { display: 'block', width: width + 'px', left: left + 'px', top: top + 'px', maxHeight: maxHeight + 'px' }
 }
 watch(() => [tip.info, tip.row], () => { if (tip.info) place(); else style.value = {} })
@@ -69,18 +68,31 @@ function onResize() { if (tip.info) place() }
 function onScroll(event: Event) {
   if (tip.info && !(event.target instanceof Node && card.value?.contains(event.target))) hideTip()
 }
+function onDocClick(event: MouseEvent) {
+  if (!tip.info) return
+  const target = event.target as Node
+  if (card.value?.contains(target) || tip.anchor?.contains(target)) return
+  hideTip()
+}
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && tip.info) hideTip()
+}
 onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('scroll', onScroll, true)
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('scroll', onScroll, true)
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onKey)
 })
 </script>
 
 <template>
-  <div id="tip" ref="card" role="tooltip" :style="style" @mouseenter="keepTip" @mouseleave="scheduleHide">
+  <div id="tip" ref="card" role="tooltip" :style="style">
     <template v-if="info">
       <div class="t-head">
         <span class="t-author">{{ info.author }}</span>

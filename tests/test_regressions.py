@@ -770,6 +770,18 @@ class ProjectImport(unittest.TestCase):
         plan = self.listing('backend')['context']['plan']
         self.assertEqual((plan['repos'], plan['missing']), ({}, ['platform-service', 'platform-web', 'bi-service']))
 
+    def test_pc_prefix_may_be_missing_locally(self):
+        front = self.clone('admin-data-screen', 'release-2.477.0')
+        plan = self.listing('frontend')['context']['plan']
+        self.assertEqual((list(plan['repos']), plan['missing']), ([str(front)], []))
+        self.assertEqual(server.repo_summary(str(front))['branch'], 'release-2.477.0')
+        # An exact folder, or a service of that very name, takes precedence.
+        exact = self.clone('pc-admin-data-screen', 'release-2.477.0')
+        paths = [str(front), str(exact)]
+        self.assertEqual(server.match_project_repos(paths, {'pc-admin-data-screen': {}}), {str(exact): 'pc-admin-data-screen'})
+        self.assertEqual(server.match_project_repos(paths[:1], {'pc-admin-data-screen': {}, 'admin-data-screen': {}}),
+                         {str(front): 'admin-data-screen'})
+
     def test_conflicting_branches_are_not_guessed(self):
         repo = self.clone('bi-service', 'release-1')
         with self.assertRaisesRegex(ValueError, '多个分支'):

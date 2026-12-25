@@ -18,7 +18,7 @@ const KIND = { frontend: '前端', backend: '后端' }
 const planOf = (r: Repo) => app.scope?.plan?.repos[r.path]
 function planText(r: Repo) {
   const p = planOf(r)
-  return p ? [p.titles.join(' / ') || app.plan?.title, p.modules.join(' / '), p.kinds.map(k => KIND[k]).join(' / '), p.codes.join(' / ')].filter(Boolean).join(' · ') : ''
+  return p ? [p.name.toLowerCase() === baseName(r.path).toLowerCase() ? '' : p.name, p.titles.join(' / ') || app.plan?.title, p.modules.join(' / '), p.kinds.map(k => KIND[k]).join(' / '), p.codes.join(' / ')].filter(Boolean).join(' · ') : ''
 }
 const offBranch = (r: Repo) => { const p = planOf(r); return !!p && !p.branches.includes(r.branch) }
 

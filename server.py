@@ -1671,7 +1671,7 @@ def remote_repo_names(repo):
 
 
 def match_project_repos(paths, services):
-    """Repositories of a plan, by folder name or else by the name in a remote URL."""
+    """Repositories of a plan: by folder name, else the name in a remote URL, else either without `pc-`."""
     found = {}
     for path in paths:
         name = Path(path).name.casefold()
@@ -1681,10 +1681,18 @@ def match_project_repos(paths, services):
     if missing:
         rest = [p for p in paths if p not in found]
         with ThreadPoolExecutor(max_workers=8) as pool:
-            for path, names in zip(rest, pool.map(remote_repo_names, rest)):
-                match = next(iter(sorted(names & missing)), None)
-                if match:
-                    found[path] = match
+            remotes = dict(zip(rest, pool.map(remote_repo_names, rest)))
+        for path, names in remotes.items():
+            match = next(iter(sorted(names & missing)), None)
+            if match:
+                found[path] = match
+        # A name the plan lists itself belongs to that service, not to its pc- sibling.
+        short = {s.removeprefix('pc-'): s for s in missing - set(found.values()) if s.startswith('pc-')}
+        short = {name: s for name, s in short.items() if name not in services}
+        for path, names in remotes.items():
+            match = next((short[n] for n in (Path(path).name.casefold(), *sorted(names)) if n in short), None)
+            if match and path not in found:
+                found[path] = match
     return found
 
 

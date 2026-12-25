@@ -5,9 +5,13 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
+import struct
 import subprocess
 import tempfile
+import time
 import unittest
+import urllib.parse
 import zipfile
 from unittest.mock import patch
 
@@ -31,8 +35,8 @@ class GitOperations(unittest.TestCase):
     def git(self, *args):
         return server.git(str(self.repo), *args).strip()
 
-    def op(self, name, **data):
-        return server.local_action(name, str(self.repo), data)
+    def op(self, op_name, **data):
+        return server.local_action(op_name, str(self.repo), data)
 
     def write(self, text, name='中文.txt'):
         path = self.repo / name
@@ -207,6 +211,207 @@ class GitOperations(unittest.TestCase):
         self.assertEqual(self.op('stash')['files'], [])
         result = self.op('stash_pop')
         self.assertEqual(len(result['files']), 2)
+
+    def test_stash_with_optional_message(self):
+        self.commit_file('original\n')
+        self.write('changed\n')
+        state = self.op('stash', message='切需求前的临时改动')
+        self.assertEqual(state['files'], [])
+        stashes = server.stash_list(str(self.repo))
+        self.assertEqual(len(stashes), 1)
+        self.assertIn('切需求前的临时改动', stashes[0]['message'])
+        self.op('stash_pop')
+        self.write('changed again\n')
+        self.op('stash')
+        self.assertEqual(len(server.stash_list(str(self.repo))), 1)
+        self.write('third\n')
+        with self.assertRaisesRegex(ValueError, '格式无效'):
+            self.op('stash', message=123)
+
+    def test_agent_folders_are_added_to_git_exclude(self):
+        self.commit_file('base\n')
+        exclude = self.repo / '.git' / 'info' / 'exclude'
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text('# keep me\n*.log\n', encoding='utf-8')
+        (self.repo / '.claude').mkdir()
+        (self.repo / '.claude' / 'settings.local.json').write_text('{}', encoding='utf-8')
+        (self.repo / '.workbuddy-ai' / 'memory').mkdir(parents=True)
+        (self.repo / '.workbuddy-ai' / 'memory' / 'a.md').write_text('x', encoding='utf-8')
+        (self.repo / '.workbuddy').mkdir()
+        (self.repo / '.workbuddy' / 'state.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(server.repo_summary(str(self.repo))['changes'], 0)
+        text = exclude.read_text(encoding='utf-8')
+        self.assertTrue(text.startswith('# keep me\n*.log\n'))
+        for pattern in ('.claude/', '.codex/', '.dsh/', '.workbuddy/', '.workbuddy-ai/'):
+            self.assertEqual(text.count(pattern), 1)
+        server.repo_summary(str(self.repo))  # idempotent: nothing is appended twice
+        self.assertEqual(exclude.read_text(encoding='utf-8'), text)
+        self.assertFalse((self.repo / '.gitignore').exists())
+
+    def test_open_in_folder(self):
+        folder = self.repo / 'sub'
+        folder.mkdir()
+        file = folder / 'a.txt'
+        file.write_text('x', encoding='utf-8')
+        calls = []
+
+        class Process:
+            def wait(self):
+                return 0
+
+        def popen(command, **kwargs):
+            calls.append((command, kwargs))
+            return Process()
+
+        with patch.object(server.subprocess, 'Popen', side_effect=popen), \
+                patch.object(server, 'IS_WINDOWS', False), patch.object(server.sys, 'platform', 'darwin'):
+            self.assertEqual(self.op('open_in_folder', path='sub'), {'path': str(folder.resolve()), 'kind': 'dir'})
+            self.assertEqual(self.op('open_in_folder', path='sub/a.txt'), {'path': str(file.resolve()), 'kind': 'file'})
+            self.assertEqual(self.op('open_in_folder', path=''), {'path': str(self.repo.resolve()), 'kind': 'dir'})
+        self.assertEqual(calls[0][0], ['open', str(folder.resolve())])
+        self.assertEqual(calls[1][0], ['open', '-R', str(file.resolve())])
+        self.assertEqual(calls[2][0], ['open', str(self.repo.resolve())])
+        with patch.object(server.subprocess, 'Popen', side_effect=popen), \
+                patch.object(server, 'IS_WINDOWS', True):
+            self.op('open_in_folder', path='sub')
+            self.op('open_in_folder', path='sub/a.txt')
+        self.assertEqual(calls[3][0], ['explorer', str(folder.resolve())])
+        self.assertEqual(calls[4][0], ['explorer', '/select,', str(file.resolve())])
+        with patch.object(server.subprocess, 'Popen', side_effect=popen), \
+                patch.object(server, 'IS_WINDOWS', False), patch.object(server.sys, 'platform', 'linux'):
+            self.op('open_in_folder', path='sub/a.txt')
+        self.assertEqual(calls[5][0], ['xdg-open', str(folder.resolve())])
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('open_in_folder', path='../outside')
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('open_in_folder', path='.git/config')
+        with self.assertRaisesRegex(ValueError, '不存在'):
+            self.op('open_in_folder', path='missing')
+
+    def test_tree_marks_git_ignored_entries(self):
+        self.commit_file('base\n')
+        (self.repo / '.gitignore').write_text('ignored.txt\nignored-dir/\n', encoding='utf-8')
+        (self.repo / 'ignored.txt').write_text('x', encoding='utf-8')
+        (self.repo / 'ignored-dir').mkdir()
+        (self.repo / 'ignored-dir' / 'a.txt').write_text('x', encoding='utf-8')
+        (self.repo / 'kept.txt').write_text('x', encoding='utf-8')
+        entries = {entry['name']: entry for entry in self.op('list_dir', path='')}
+        self.assertTrue(entries['ignored.txt']['ignored'])
+        self.assertTrue(entries['ignored-dir']['ignored'])
+        self.assertFalse(entries['kept.txt']['ignored'])
+        self.assertFalse(entries['.gitignore']['ignored'])
+        nested = {entry['name']: entry for entry in self.op('list_dir', path='ignored-dir')}
+        self.assertTrue(nested['a.txt']['ignored'])
+
+    def test_create_rename_and_delete_entries(self):
+        self.commit_file('base\n')
+        created = self.op('create_entry', path='', name='docs', kind='dir')
+        self.assertEqual(created['path'], 'docs')
+        self.assertTrue((self.repo / 'docs').is_dir())
+        created_file = self.op('create_entry', path='docs', name='note.md', kind='file')
+        self.assertEqual(created_file['path'], 'docs/note.md')
+        self.assertEqual((self.repo / 'docs' / 'note.md').read_text(encoding='utf-8'), '')
+        with self.assertRaisesRegex(ValueError, '已存在同名'):
+            self.op('create_entry', path='docs', name='note.md', kind='file')
+        with self.assertRaisesRegex(ValueError, '名称无效'):
+            self.op('create_entry', path='', name='', kind='file')
+        with self.assertRaisesRegex(ValueError, '名称不能包含'):
+            self.op('create_entry', path='', name='a/b', kind='file')
+        with self.assertRaisesRegex(ValueError, '名称不能包含'):
+            self.op('create_entry', path='', name='.git', kind='dir')
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('create_entry', path='../outside', name='x', kind='file')
+        renamed = self.op('rename_entry', path='docs/note.md', name='readme.md')
+        self.assertEqual(renamed['path'], 'docs/readme.md')
+        self.assertEqual(renamed['oldPath'], 'docs/note.md')
+        self.assertTrue((self.repo / 'docs' / 'readme.md').is_file())
+        self.assertFalse((self.repo / 'docs' / 'note.md').exists())
+        renamed_dir = self.op('rename_entry', path='docs', name='guides')
+        self.assertEqual(renamed_dir['path'], 'guides')
+        self.assertTrue((self.repo / 'guides' / 'readme.md').is_file())
+        with self.assertRaisesRegex(ValueError, '已存在同名'):
+            self.op('rename_entry', path='guides', name='中文.txt')
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('rename_entry', path='', name='x')
+        calls = []
+
+        def fake_recycle(path):
+            calls.append(path)
+            if path.is_dir():
+                server.shutil.rmtree(path)
+            else:
+                path.unlink()
+
+        with patch.object(server, 'recycle_path', side_effect=fake_recycle):
+            deleted = self.op('delete_entry', path='guides/readme.md')
+            self.assertEqual(deleted['path'], 'guides/readme.md')
+            self.assertFalse((self.repo / 'guides' / 'readme.md').exists())
+            deleted_dir = self.op('delete_entry', path='guides')
+            self.assertEqual(deleted_dir['path'], 'guides')
+            self.assertFalse((self.repo / 'guides').exists())
+        self.assertEqual([str(path) for path in calls],
+                         [str((self.repo / 'guides' / 'readme.md').resolve()), str((self.repo / 'guides').resolve())])
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('delete_entry', path='')
+        with self.assertRaisesRegex(ValueError, '不存在'):
+            self.op('delete_entry', path='missing')
+
+    def test_case_only_rename(self):
+        self.commit_file('base\n')
+        (self.repo / 'foo.txt').write_text('x', encoding='utf-8')
+        result = self.op('rename_entry', path='foo.txt', name='Foo.txt')
+        self.assertEqual(result['path'], 'Foo.txt')
+        self.assertIn('Foo.txt', os.listdir(self.repo))
+        self.assertNotIn('foo.txt', os.listdir(self.repo))
+
+    def test_copy_cut_and_paste_entries(self):
+        self.commit_file('base\n')
+        (self.repo / 'src').mkdir()
+        (self.repo / 'src' / 'a.txt').write_text('hello', encoding='utf-8')
+        (self.repo / 'dest').mkdir()
+        result = self.op('paste_entries', target='dest', sources=['src/a.txt'], cut=False)
+        self.assertEqual(result['paths'], ['dest/a.txt'])
+        self.assertEqual((self.repo / 'dest' / 'a.txt').read_text(encoding='utf-8'), 'hello')
+        self.assertTrue((self.repo / 'src' / 'a.txt').is_file())
+        result = self.op('paste_entries', target='dest', sources=['src'], cut=False)
+        self.assertEqual(result['paths'], ['dest/src'])
+        self.assertEqual((self.repo / 'dest' / 'src' / 'a.txt').read_text(encoding='utf-8'), 'hello')
+        with self.assertRaisesRegex(ValueError, '已存在同名项目'):
+            self.op('paste_entries', target='dest', sources=['src/a.txt'], cut=False)
+        with self.assertRaisesRegex(ValueError, '不能把文件夹复制到它自己里面'):
+            self.op('paste_entries', target='src', sources=['src'], cut=False)
+        with self.assertRaisesRegex(ValueError, '目标文件夹不存在'):
+            self.op('paste_entries', target='dest/a.txt', sources=['src'], cut=False)
+        with self.assertRaisesRegex(ValueError, '没有可粘贴'):
+            self.op('paste_entries', target='dest', sources=[], cut=False)
+        (self.repo / 'dest' / 'a.txt').unlink()
+        result = self.op('paste_entries', target='dest', sources=['src/a.txt'], cut=True)
+        self.assertEqual(result['paths'], ['dest/a.txt'])
+        self.assertFalse((self.repo / 'src' / 'a.txt').exists())
+        self.assertEqual((self.repo / 'dest' / 'a.txt').read_text(encoding='utf-8'), 'hello')
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('paste_entries', target='dest', sources=['../outside'], cut=False)
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            self.op('paste_entries', target='dest', sources=['.git/config'], cut=False)
+        other = self.root / 'other'
+        other.mkdir()
+        server.git(other, 'init', '--initial-branch=main')
+        server.REPOS.add(str(other.resolve()))
+        (other / 'from-other.txt').write_text('other', encoding='utf-8')
+        result = self.op('paste_entries', target='dest', sources=['from-other.txt'], cut=False,
+                         sourceRepo=str(other.resolve()))
+        self.assertEqual(result['paths'], ['dest/from-other.txt'])
+        self.assertEqual((self.repo / 'dest' / 'from-other.txt').read_text(encoding='utf-8'), 'other')
+        self.assertIn('sourceSnapshot', result)
+        (other / 'cut-me.txt').write_text('cut', encoding='utf-8')
+        result = self.op('paste_entries', target='dest', sources=['cut-me.txt'], cut=True,
+                         sourceRepo=str(other.resolve()))
+        self.assertEqual(result['paths'], ['dest/cut-me.txt'])
+        self.assertFalse((other / 'cut-me.txt').exists())
+        self.assertEqual((self.repo / 'dest' / 'cut-me.txt').read_text(encoding='utf-8'), 'cut')
+        with self.assertRaisesRegex(ValueError, '源仓库不可用'):
+            self.op('paste_entries', target='dest', sources=['x'], cut=False,
+                    sourceRepo=str(self.root / 'unknown'))
 
     def test_file_view_blame_and_safe_save(self):
         file = self.repo / 'example.txt'
@@ -741,6 +946,25 @@ class ProjectImport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '没有识别到服务'):
             server.parse_project({'input': '随便一段文字'})
 
+    def test_struck_through_services_are_skipped(self):
+        markup = (
+            '<p>【OTA-机票】</p>'
+            '<p>1. Story编码：otaflight-2026102302</p>'
+            '<p>2. Story名称：V1.336.0旅途管家机票后端服务架构优化(一期)</p>'
+            '<p>3. 前端服务：</p>'
+            '<p>4. 前端依赖包：</p>'
+            '<p>5. 后端服务：flight-domestic-search-sub、<s>flight-order-sub</s>、flight-providers-sub</p>'
+            '<p>6. 后端依赖包：<span style="text-decoration: line-through;">domestic-fbp-api、intl-fbp-api</span></p>'
+            '<p>7. release分支：<del>release-1.260.0</del>release-1.271.0</p>'
+        )
+        groups = server.parse_project_text(server.html_text(markup))
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]['branch'], 'release-1.271.0')
+        self.assertEqual([s['name'] for s in groups[0]['services']],
+                         ['flight-domestic-search-sub', 'flight-providers-sub'])
+        self.assertEqual(server.html_text('<p>a<strike>b</strike>c<span style="text-decoration:line-through">d</span>e</p>').strip(), 'ace')
+        self.assertEqual(server.html_text('<p><img style="text-decoration:line-through" src="x.png">ok</p>').strip(), 'ok')
+
     def test_lists_matches_and_switches_branches(self):
         front = self.clone('pc-admin-data-screen', 'release-2.477.0')
         renamed = self.clone('platform-service', 'release-2.477.0', folder='my-platform')
@@ -755,12 +979,36 @@ class ProjectImport(unittest.TestCase):
         self.assertEqual({r['path'] for r in result['repos']}, set(repos))
         branches = {r['path']: r['branch'] for r in result['repos']}
         self.assertEqual([branches[str(p)] for p in (front, renamed, dirty, absent)],
-                         ['release-2.477.0', 'release-2.477.0', 'main', 'main'])
-        self.assertIn('未提交', repos[str(dirty)]['error'])
+                         ['release-2.477.0', 'release-2.477.0', 'release-2.477.0', 'main'])
+        # Changes of tracked files are stashed automatically before the switch.
+        self.assertTrue(repos[str(dirty)]['stashed'])
+        self.assertNotIn('error', repos[str(dirty)])
+        self.assertEqual((dirty / 'a.txt').read_text(), 'a')
+        self.assertEqual((renamed / 'untracked.txt').read_text(), 'keep')
+        stashes = server.stash_list(str(dirty))
+        self.assertEqual(len(stashes), 1)
+        self.assertIn('自动储藏', stashes[0]['message'])
         self.assertIn('都没有', repos[str(absent)]['error'])
-        self.assertEqual((dirty / 'a.txt').read_text(), 'changed')
         self.assertEqual(server.repo_summary(str(front))['upstream'], 'origin/release-2.477.0')
         self.assertFalse(self.listing()['context']['plan']['repos'][str(front)]['switched'])
+
+    def test_auto_stash_is_restored_when_the_switch_fails(self):
+        repo = self.clone('pc-demo', 'release-2')
+        # The release branch tracks new.txt, while a local untracked new.txt is in the way.
+        server.git(repo, 'switch', '-c', 'tmp')
+        (repo / 'new.txt').write_text('from release')
+        server.git(repo, 'add', '-A')
+        server.git(repo, 'commit', '-m', 'add new.txt')
+        server.git(repo, 'push', 'origin', 'tmp:release-2')
+        server.git(repo, 'switch', 'main')
+        server.git(repo, 'branch', '-D', 'tmp')
+        (repo / 'new.txt').write_text('untracked local')
+        (repo / 'a.txt').write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'new.txt'):
+            server.switch_to_release(str(repo), ['release-2'])
+        self.assertEqual(server.repo_summary(str(repo))['branch'], 'main')
+        self.assertEqual((repo / 'a.txt').read_text(), 'changed')
+        self.assertEqual(server.stash_list(str(repo)), [])
 
     def test_kind_filter_missing_and_refresh_do_not_switch(self):
         front = self.clone('pc-admin-data-screen', 'release-2.477.0')
@@ -829,6 +1077,340 @@ class ProjectImport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.parse_project({'input': base + '/moved'})
             self.assertEqual([auth for _, auth in seen[-2:]], ['Bearer token', None])
+
+    def test_wiki_form_sign_in_saves_session(self):
+        seen = []
+        body = json.dumps({'title': '发布计划', 'body': {'view': {'value': '<p>' + PLAN_TEXT.replace('\n', '</p><p>') + '</p>'}}}).encode()
+
+        class Wiki(server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                seen.append(('GET', self.path, self.headers.get('Cookie')))
+                ok = (self.path == '/rest/api/content/66521296?expand=body.view'
+                      and self.headers.get('Cookie') == 'JSESSIONID=good-session')
+                self.send_response(200 if ok else 404)
+                self.send_header('Content-Type', 'application/json' if ok else 'text/html')
+                self.end_headers()
+                self.wfile.write(body if ok else b'{"statusCode":404}')
+
+            def do_POST(self):
+                size = int(self.headers.get('Content-Length', 0))
+                form = urllib.parse.parse_qs(self.rfile.read(size).decode())
+                seen.append(('POST', self.path, form.get('os_username'), form.get('os_password')))
+                if (self.path == '/dologin.action' and form.get('os_username') == ['alice']
+                        and form.get('os_password') == ['s3cret']):
+                    self.send_response(302)
+                    self.send_header('Set-Cookie', 'JSESSIONID=good-session; Path=/; HttpOnly')
+                    self.send_header('Location', '/')
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'<form name="loginform"></form>')
+
+        wiki = server.ThreadingHTTPServer(('127.0.0.1', 0), Wiki)
+        self.addCleanup(wiki.server_close)
+        self.addCleanup(wiki.shutdown)
+        server.threading.Thread(target=wiki.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{wiki.server_port}'
+        link = base + '/pages/viewpage.action?pageId=66521296'
+        with patch.object(server, 'WIKI_CONFIG', self.root / 'conf' / 'wiki.json'):
+            # Basic auth is refused, so the account signs in through the Confluence login form.
+            with self.assertRaisesRegex(ValueError, '无效或没有权限'):
+                server.parse_project({'input': link, 'login': {'username': 'alice', 'secret': 'wrong'}})
+            self.assertFalse(server.WIKI_CONFIG.exists())
+            plan = server.parse_project({'input': link, 'login': {'username': 'alice', 'secret': 's3cret'}})
+            self.assertEqual(len(plan['groups']), 2)
+            saved = json.loads(server.WIKI_CONFIG.read_text(encoding='utf-8'))[base]
+            self.assertEqual(saved, {'username': 'alice', 'secret': 's3cret', 'cookie': 'JSESSIONID=good-session'})
+            self.assertEqual([s[1] for s in seen if s[0] == 'POST'], ['/dologin.action'] * 2)
+            # 授权 and later imports reuse the saved session instead of signing in again.
+            seen.clear()
+            self.assertEqual(server.action({'op': 'wiki_auth', 'input': link}), {'title': '发布计划', 'origin': base})
+            self.assertEqual(server.parse_project({'input': link}), plan)
+            self.assertEqual(seen, [('GET', '/rest/api/content/66521296?expand=body.view', 'JSESSIONID=good-session')] * 2)
+            # An expired session falls back to the login form and saves the refreshed cookie.
+            server.WIKI_CONFIG.write_text(json.dumps({base: {**saved, 'cookie': 'JSESSIONID=expired'}}), encoding='utf-8')
+            self.assertEqual(server.parse_project({'input': link}), plan)
+            self.assertEqual(json.loads(server.WIKI_CONFIG.read_text(encoding='utf-8'))[base]['cookie'], 'JSESSIONID=good-session')
+
+    def test_wiki_browser_cookie_decryption(self):
+        key = bytes.fromhex('00112233445566778899aabbccddeeff')
+        # openssl enc -aes-128-cbc (IV = 16 spaces) over sha256('127.0.0.1') + 'JSESSIONID=enc-ok'
+        hashed = bytes.fromhex('e48f86c43b69d23a87322629a28543c2b2573c92a2569d7da690384eca19745d'
+                               '8b2746a176b9a0ff841b13a48ced6e165f88ee01a834966d6d183c91db7a825a')
+        plain = bytes.fromhex('0ce9f78c920422dce15a758ac84ca2ee')  # 'dark' without the host hash
+        with patch.object(server, 'IS_WINDOWS', False):
+            self.assertEqual(server.chromium_cookie_value(b'v10' + hashed, '127.0.0.1', key), 'JSESSIONID=enc-ok')
+            self.assertEqual(server.chromium_cookie_value(b'v10' + plain, '127.0.0.1', key), 'dark')
+            self.assertIsNone(server.chromium_cookie_value(b'v10' + b'\x00' * 16, '127.0.0.1', key))
+            self.assertIsNone(server.chromium_cookie_value(b'v20' + b'\x00' * 32, '127.0.0.1', key))
+            self.assertEqual(server.chromium_cookie_value(b'', '127.0.0.1', key), '')
+
+    def test_wiki_browser_authorization(self):
+        key = bytes.fromhex('00112233445566778899aabbccddeeff')
+        body = json.dumps({'title': '发布计划', 'body': {'view': {'value': '<p>' + PLAN_TEXT.replace('\n', '</p><p>') + '</p>'}}}).encode()
+        now = (time.time() + server.CHROMIUM_EPOCH) * 1_000_000
+
+        def profile(name, rows):
+            folder = self.root / name
+            folder.mkdir()
+            db = sqlite3.connect(folder / 'Cookies')
+            db.execute('CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, '
+                       'has_expires INTEGER, expires_utc INTEGER)')
+            db.executemany('INSERT INTO cookies VALUES (?, ?, ?, ?, ?, ?)', rows)
+            db.commit()
+            db.close()
+            return folder
+
+        chrome = profile('chrome', [
+            ('127.0.0.1', 'JSESSIONID', 'good-session', b'', 0, 0),
+            ('127.0.0.1', 'theme', '', b'v10' + bytes.fromhex('0ce9f78c920422dce15a758ac84ca2ee'), 0, 0),
+            ('.example.com', 'other', 'ignored', b'', 0, 0),
+            ('127.0.0.1', 'stale', 'expired', b'', 1, now - 10 * 1_000_000),
+        ])
+        encrypted = profile('encrypted', [
+            ('127.0.0.1', 'JSESSIONID', '', b'v10' + bytes.fromhex('0ce9f78c920422dce15a758ac84ca2ee'), 0, 0)])
+        firefox = self.root / 'firefox'
+        firefox.mkdir()
+        db = sqlite3.connect(firefox / 'cookies.sqlite')
+        db.execute('CREATE TABLE moz_cookies (host TEXT, name TEXT, value TEXT, expiry INTEGER)')
+        db.execute("INSERT INTO moz_cookies VALUES ('127.0.0.1', 'JSESSIONID', 'ff-session', 0)")
+        db.commit()
+        db.close()
+
+        class Wiki(server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                cookie = self.headers.get('Cookie') or ''
+                ok = self.path.startswith('/rest/api/content/66521296') and 'JSESSIONID=good-session' in cookie
+                self.send_response(200 if ok else 404)
+                self.send_header('Content-Type', 'application/json' if ok else 'text/html')
+                self.end_headers()
+                self.wfile.write(body if ok else b'{"statusCode":404}')
+
+        wiki = server.ThreadingHTTPServer(('127.0.0.1', 0), Wiki)
+        self.addCleanup(wiki.server_close)
+        self.addCleanup(wiki.shutdown)
+        server.threading.Thread(target=wiki.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{wiki.server_port}'
+        link = base + '/pages/viewpage.action?pageId=66521296'
+        with patch.object(server, 'WIKI_CONFIG', self.root / 'conf' / 'wiki.json'), \
+                patch.object(server, 'chromium_profiles', lambda: [('Chrome', chrome, 'Chrome Safe Storage', 'Chrome')]), \
+                patch.object(server, 'firefox_profiles', lambda: []), \
+                patch.object(server, 'browser_key', lambda service, account: key):
+            result = server.action({'op': 'wiki_auth', 'input': link, 'browser': True})
+            self.assertEqual(result, {'title': '发布计划', 'origin': base})
+            saved = json.loads(server.WIKI_CONFIG.read_text(encoding='utf-8'))[base]
+            self.assertEqual(saved, {'cookie': 'JSESSIONID=good-session; theme=dark'})
+            # Imports reuse the saved browser session; no account or password is involved.
+            self.assertEqual(len(server.parse_project({'input': link})['groups']), 2)
+            # Cookies that cannot be decrypted (denied keychain, App-Bound Encryption) are reported.
+            with patch.object(server, 'chromium_profiles', lambda: [('Chrome', encrypted, 'Chrome Safe Storage', 'Chrome')]), \
+                    patch.object(server, 'browser_key', lambda service, account: None):
+                with self.assertRaisesRegex(ValueError, '无法读取浏览器'):
+                    server.action({'op': 'wiki_auth', 'input': link, 'browser': True})
+            # Firefox cookies are read as plain text.
+            with patch.object(server, 'chromium_profiles', lambda: []), \
+                    patch.object(server, 'firefox_profiles', lambda: [firefox / 'cookies.sqlite']):
+                self.assertEqual(server.browser_wiki_cookies(base), ([('Firefox', 'JSESSIONID=ff-session')], False))
+            # Without any browser session the wiki opens in the browser and the dialog waits.
+            with patch.object(server, 'chromium_profiles', lambda: []), patch.object(server, 'webbrowser') as browser:
+                browser.open.return_value = True
+                self.assertEqual(server.action({'op': 'wiki_auth', 'input': link, 'browser': True, 'open': True}),
+                                 {'waiting': True})
+                browser.open.assert_called_once_with(link, new=2)
+                self.assertEqual(server.action({'op': 'wiki_auth', 'input': link, 'browser': True}), {'waiting': True})
+
+    def test_malformed_saved_wiki_logins_are_ignored(self):
+        with patch.object(server, 'WIKI_CONFIG', self.root / 'conf' / 'wiki.json'):
+            server.WIKI_CONFIG.parent.mkdir(parents=True)
+            server.WIKI_CONFIG.write_text(json.dumps({
+                'http://wiki': 'oops',
+                'http://other': {'username': 'u', 'secret': 1},
+                'http://good': {'username': 'u', 'secret': 'p'},
+            }), encoding='utf-8')
+            self.assertEqual(server.wiki_logins(), {'http://good': {'username': 'u', 'secret': 'p'}})
+
+
+class WorkBuddyFollow(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='git-panel-workbuddy-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.home = self.root / 'workbuddy-ai'
+        self.home.mkdir()
+        self.project = self.root / 'my-project'
+        self.project.mkdir()
+        self.other = self.root / 'other-project'
+        self.other.mkdir()
+
+    def write_db(self, rows, home=None):
+        db = sqlite3.connect((home or self.home) / 'workbuddy.db')
+        db.execute('CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, user_id TEXT, title TEXT, custom_title TEXT, '
+                   'status TEXT, created_at INTEGER, updated_at INTEGER, last_activity_at INTEGER, deleted_at INTEGER, '
+                   'is_playground INTEGER)')
+        db.executemany('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)', rows)
+        db.commit()
+        db.close()
+
+    def write_session_log(self, conversations, name='000003.log'):
+        """A LevelDB log as Chromium writes it for sessionStorage: map-<id>-<key> -> UTF-16LE JSON."""
+        folder = self.home / 'app' / 'session' / 'Session Storage'
+        folder.mkdir(parents=True, exist_ok=True)
+        records, seq = bytearray(), 1
+        for map_id, conversation in conversations:
+            key = f'map-{map_id}-workbuddy:daemon-recovery-conversation'.encode()
+            value = json.dumps({'account': '["u","","personal"]', 'entry': '/conversation/' + conversation}).encode('utf-16-le')
+            def varint(number):
+                out = bytearray()
+                while True:
+                    byte, number = number & 0x7f, number >> 7
+                    out.append(byte | (0x80 if number else 0))
+                    if not number:
+                        return bytes(out)
+            batch = bytearray(struct.pack('<QI', seq, 1))
+            batch += b'\x01' + varint(len(key)) + key + varint(len(value)) + value
+            seq += 1
+            records += struct.pack('<IHB', 0, len(batch), 1) + batch
+        (folder / name).write_bytes(bytes(records))
+
+    def write_daemon_log(self, entries, mode='w', home=None):
+        """Lines WorkBuddy's daemon appends when the window switches conversation."""
+        folder = (home or self.home) / 'logs'
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / 'daemon.log'
+        lines = []
+        for stamp, conversation in entries:
+            lines.append(json.dumps({
+                'timestamp': stamp, 'level': 'info', 'scope': 'daemon-server:window',
+                'message': ['[TencentDocsDocumentService] foreground session changed',
+                            {'previous': None, 'next': conversation}],
+            }) + '\n')
+        with path.open(mode, encoding='utf-8') as handle:
+            handle.write(''.join(lines))
+        return path
+
+    def test_follows_the_switch_logged_by_the_daemon(self):
+        self.write_db([
+            ('11111111-1111-1111-1111-111111111111', str(self.project), 'u', '', '', 'working', 300, 300, None, 0),
+            ('22222222-2222-2222-2222-222222222222', str(self.other), 'u', '', '', 'completed', 100, 100, None, 0),
+        ])
+        with patch.object(server, 'workbuddy_homes', lambda: [self.home]):
+            self.assertEqual(server.active_workbuddy_project()['session'], '11111111-1111-1111-1111-111111111111')
+            # No sessionStorage is written at all: the daemon log line alone drives the switch.
+            self.write_daemon_log([('2026-12-25T03:00:00.000Z', '22222222-2222-2222-2222-222222222222')])
+            self.assertEqual(server.workbuddy_log_session(), '22222222-2222-2222-2222-222222222222')
+            context = server.active_workbuddy_project()
+            self.assertEqual((context['project'], context['session']),
+                             (str(self.other.resolve()), '22222222-2222-2222-2222-222222222222'))
+            # Only the appended lines are read: switching back follows at once.
+            self.write_daemon_log([('2026-12-25T03:00:05.000Z', '11111111-1111-1111-1111-111111111111')], mode='a')
+            self.assertEqual(server.active_workbuddy_project()['project'], str(self.project.resolve()))
+            # A rotated (shorter) log is read again from its end.
+            self.write_daemon_log([('2026-12-25T03:00:09.000Z', '22222222-2222-2222-2222-222222222222')])
+            self.assertEqual(server.workbuddy_log_session(), '22222222-2222-2222-2222-222222222222')
+            # Leaving the conversation view (next: null) falls back to the stored/active session.
+            self.write_daemon_log([('2026-12-25T03:00:10.000Z', None)])
+            self.assertIsNone(server.workbuddy_log_session())
+            self.assertEqual(server.active_workbuddy_project()['session'], '11111111-1111-1111-1111-111111111111')
+
+    def test_follows_the_selected_conversation_before_any_activity(self):
+        self.write_db([
+            ('11111111-1111-1111-1111-111111111111', str(self.project), 'u', '', '', 'working', 300, 300, None, 0),
+            ('22222222-2222-2222-2222-222222222222', str(self.other), 'u', '', '', 'completed', 100, 100, None, 0),
+        ])
+        with patch.object(server, 'workbuddy_homes', lambda: [self.home]):
+            # The sessions table still has s-git as the working one ...
+            self.assertEqual(server.active_workbuddy_project()['session'], '11111111-1111-1111-1111-111111111111')
+            # ... but the window now shows another conversation: follow it at once, no chat needed.
+            self.write_session_log([(2, '22222222-2222-2222-2222-222222222222')])
+            self.assertEqual(server.workbuddy_current_session(), '22222222-2222-2222-2222-222222222222')
+            context = server.active_workbuddy_project()
+            self.assertEqual((context['project'], context['session']), (str(self.other.resolve()), '22222222-2222-2222-2222-222222222222'))
+            # Selecting back updates the stored conversation in place.
+            self.write_session_log([(2, '22222222-2222-2222-2222-222222222222'), (2, '11111111-1111-1111-1111-111111111111')])
+            self.assertEqual(server.workbuddy_current_session(), '11111111-1111-1111-1111-111111111111')
+            self.assertEqual(server.active_workbuddy_project()['project'], str(self.project.resolve()))
+            # A conversation that no longer exists falls back to the working session.
+            self.write_session_log([(2, '33333333-3333-3333-3333-333333333333')])
+            self.assertEqual(server.active_workbuddy_project()['session'], '11111111-1111-1111-1111-111111111111')
+
+    def test_follows_the_active_workbuddy_session(self):
+        self.write_db([
+            ('s-old', str(self.other), 'u', '', '', 'completed', 100, 100, None, 0),
+            ('s-work', str(self.project), 'u', '', '', 'working', 200, 200, None, 0),
+            ('s-deleted', str(self.other), 'u', '', '', 'working', 900, 900, None, 1),
+        ])
+        with patch.object(server, 'workbuddy_homes', lambda: [self.home]):
+            context = server.action({'op': 'context', 'followSource': 'workbuddy'})
+            self.assertEqual(context['project'], str(self.project.resolve()))
+            self.assertEqual(context['name'], 'my-project')
+            self.assertEqual(context['source'], 'WorkBuddy')
+            self.assertEqual(context['session'], 's-work')
+        with patch.object(server, 'workbuddy_homes', lambda: [self.root / 'missing']):
+            self.assertEqual(server.active_workbuddy_project(),
+                             {'project': None, 'source': 'WorkBuddy', 'reason': 'unavailable'})
+        empty = self.root / 'empty'
+        empty.mkdir()
+        self.write_db([], home=empty)
+        with patch.object(server, 'workbuddy_homes', lambda: [empty]):
+            self.assertEqual(server.active_workbuddy_project(),
+                             {'project': None, 'source': 'WorkBuddy', 'reason': 'no-session'})
+
+
+class RecentProjects(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='git-panel-recent-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.project = self.root / 'recent-project'
+        self.project.mkdir()
+        self.repo = self.project / 'repo'
+        self.repo.mkdir()
+        server.git(self.repo, 'init', '--initial-branch=main')
+        for key, value in (('user.name', 'test'), ('user.email', 't@example.com'), ('commit.gpgsign', 'false')):
+            server.git(self.repo, 'config', key, value)
+        (self.repo / 'a.txt').write_text('a')
+        server.git(self.repo, 'add', '-A')
+        server.git(self.repo, 'commit', '-m', 'init')
+        self.agent = self.root / 'agent-project'
+        self.agent.mkdir()
+
+    def agent_context(self):
+        return {'project': str(self.agent), 'name': 'agent-project', 'source': 'Claude'}
+
+    def test_recent_project_lists_its_repositories(self):
+        with patch.object(server, 'active_claude_project', return_value=self.agent_context()):
+            followed = server.action({'op': 'repos', 'followSource': 'claude', 'withSnapshot': True})
+            recent = server.action({'op': 'repos', 'followSource': 'claude', 'recentProject': str(self.project),
+                                    'withSnapshot': True})
+        self.assertEqual(followed['context']['project'], str(self.agent))
+        self.assertEqual(recent['context']['project'], str(self.project))
+        self.assertEqual(recent['context']['source'], '最近打开')
+        self.assertEqual([r['path'] for r in recent['repos']], [str(self.repo)])
+        with self.assertRaisesRegex(ValueError, '最近打开的项目不存在'):
+            server.action({'op': 'repos', 'recentProject': str(self.root / 'missing')})
+        with self.assertRaisesRegex(ValueError, '最近打开的项目不存在'):
+            server.action({'op': 'repos', 'recentProject': 'relative/path'})
+
+    def test_writes_use_the_recent_project(self):
+        server.action({'op': 'repos', 'recentProject': str(self.project), 'withSnapshot': True})
+        (self.repo / 'a.txt').write_text('changed')
+        with patch.object(server, 'active_claude_project', return_value=self.agent_context()):
+            # The agent is on another project, but the recent project is the one on screen.
+            server.action({'op': 'stage', 'followSource': 'claude', 'repo': str(self.repo),
+                           'project': str(self.project), 'recentProject': str(self.project), 'paths': ['a.txt']})
+            self.assertEqual(server.git(self.repo, 'diff', '--cached', '--name-only').strip(), 'a.txt')
+            server.action({'op': 'unstage', 'followSource': 'claude', 'repo': str(self.repo),
+                           'project': str(self.project), 'recentProject': str(self.project), 'paths': ['a.txt']})
+            with self.assertRaisesRegex(ValueError, '当前项目已切换'):
+                server.action({'op': 'stage', 'followSource': 'claude', 'repo': str(self.repo),
+                               'project': str(self.project), 'paths': ['a.txt']})
 
 
 if __name__ == '__main__':

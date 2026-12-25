@@ -4,9 +4,9 @@ import { ask } from './ui/ask'
 import { closeDropdown, ddIsOpen, setDropdownStatus } from './ui/dropdown'
 import { hideTip } from './ui/tip'
 import { baseName, hasUnstaged, isConflict, shortDate, trackBadges } from './lib/format'
-import { prefs } from './lib/storage'
+import { prefs, sessionPrefs } from './lib/storage'
 import type { DdButton, DdItem } from './ui/dropdown'
-import type { CommitDetail, ConflictView, FileContent, PlanRepo, ProjectPlan, Pushed, RemoteBranch, Repo, Snapshot, TreeEntry } from './lib/types'
+import type { CommitDetail, ConflictView, FileContent, PlanRepo, ProjectPlan, Pushed, RecentProject, RemoteBranch, Repo, SavedPlan, Snapshot, TreeEntry } from './lib/types'
 
 /* ---------- selected repository ---------- */
 export function render(s: Snapshot) {
@@ -53,14 +53,61 @@ export function selectRepo(path: string) {
 
 const scopeKey = (c: any) => (c.plan ? 'plan' : c.all ? 'all' : (c.source || '') + ':' + (c.project || c.reason))
 
+/* ---------- 最近打开: projects seen while following the agent ---------- */
+export function rememberRecentProject(project: { project?: string | null; name?: string; source?: string }) {
+  const path = project.project
+  if (!path) return
+  const existing = app.recentProjects.find(p => p.path === path)
+  const name = project.name || existing?.name || baseName(path)
+  const source = project.source ?? existing?.source ?? ''
+  const first = app.recentProjects[0]
+  if (first && first.path === path && first.name === name && first.source === source) return
+  const entry: RecentProject = { path, name, source, at: Date.now() }
+  app.recentProjects = [entry, ...app.recentProjects.filter(p => p.path !== path)]
+  prefs.setItem('gp-recent-projects', JSON.stringify(app.recentProjects))
+}
+
+// 最近打开: show a project recorded while following the agent, without changing the agent's project.
+export const openRecentProject = run(async (path: string) => {
+  const previousMode = app.scopeMode
+  const previousProject = app.recentProject
+  app.scopeMode = 'recent'
+  app.recentProject = path
+  app.scopeLoading = true
+  try {
+    await refreshRepos()
+    sessionPrefs.setItem('git-panel-recent-project', path)
+    rememberRecentProject({ project: path })
+  } catch (e) {
+    app.scopeMode = previousMode
+    app.recentProject = previousProject
+    throw e
+  } finally { app.scopeLoading = false }
+})
+
+// 最近打开: forget a project; if it is the one on screen, go back to following the agent.
+export const removeRecentProject = run(async (path: string) => {
+  app.recentProjects = app.recentProjects.filter(p => p.path !== path)
+  prefs.setItem('gp-recent-projects', JSON.stringify(app.recentProjects))
+  if (app.scopeMode === 'recent' && app.recentProject === path) {
+    app.scopeMode = 'follow'
+    app.recentProject = ''
+    sessionPrefs.removeItem('git-panel-recent-project')
+    await refreshRepos()
+  }
+})
+
 export async function refreshRepos(result?: any, refreshScan = false) {
+  if (app.scopeMode === 'recent' && !app.recentProject) app.scopeMode = 'follow'
   // Let the first response carry the selected snapshot: otherwise a scope switch needs
   // a second (snapshot) round trip before the page can show the new project.
-  result ??= await call('repos', { all: app.scopeMode !== 'follow', refreshScan, withSnapshot: true,
-    scanRoots: app.scanRoots ?? undefined, plan: app.scopeMode === 'project' ? app.plan : undefined })
+  result ??= await call('repos', { all: app.scopeMode !== 'follow' && app.scopeMode !== 'recent', refreshScan, withSnapshot: true,
+    scanRoots: app.scanRoots ?? undefined, plan: app.scopeMode === 'project' ? app.plan : undefined,
+    recentProject: app.scopeMode === 'recent' ? app.recentProject : undefined })
   const previous = app.scope && scopeKey(app.scope)
   app.scope = result.context
   app.repos = result.repos
+  if (app.scopeMode === 'follow' && app.scope?.project && app.scope.source !== '本机') rememberRecentProject(app.scope)
   const scopeChanged = previous !== scopeKey(app.scope)
   if (scopeChanged) { app.filter = ''; app.message = ''; app.generatedMessage = null }
   if (!app.repos.some(r => r.path === app.repo) || (scopeChanged && !app.scope!.all)) {
@@ -73,26 +120,154 @@ export async function refreshRepos(result?: any, refreshScan = false) {
   else await load()
 }
 
+// 项目: sign in to the wiki of a pasted link; the server verifies the login and keeps the
+// session (or the form sign-in cookie) on this machine for later imports. Throws on failure.
+export async function authorizeWiki(input: string, login: { username: string; secret: string }) {
+  return call<{ title: string; origin: string }>('wiki_auth', { input, login })
+}
+
+// 项目: 网页授权 — pick up the wiki session a local browser is already signed in with (only that
+// wiki's cookies are read); `open` opens the wiki login page when no session is found yet.
+export async function authorizeWikiViaBrowser(input: string, open: boolean) {
+  return call<{ title?: string; origin?: string; waiting?: boolean }>('wiki_auth', { input, browser: true, open })
+}
+
 // 项目: read a release plan from text or a wiki link, list its local repositories and switch
-// each one to its release branch. Throws, so the dialog can show the error and stay open.
+// each one to its release branch (dirty ones are stashed first). The plan is kept in the
+// 需求列表. Throws, so the dialog can show the error and stay open.
 export async function importProject(input: string, kind: ProjectPlan['kind'], login?: { username: string; secret: string }) {
+  input = input.trim()
   const parsed = await call<Pick<ProjectPlan, 'title' | 'groups'>>('parse_project', { input, login })
   const plan: ProjectPlan = { ...parsed, kind, input }
   const result = await call('repos', { all: true, plan, switchBranches: true, refreshScan: true, withSnapshot: true,
     scanRoots: app.scanRoots ?? undefined })
-  app.plan = plan
+  const entry = planEntry(plan, result, Date.now())
+  app.plans = [entry, ...app.plans.filter(p => p.input !== input)]
+  const { text, ok } = await activatePlan(result, entry)
+  notice(text, ok)
+}
+
+// 需求列表: switch to another imported requirement and move its repositories to its release branches.
+export const switchPlan = run(async (saved: SavedPlan) => {
+  const plan: ProjectPlan = { title: saved.title, groups: saved.groups, kind: saved.kind, input: saved.input }
+  const result = await call('repos', { all: true, plan, switchBranches: true, refreshScan: false, withSnapshot: true,
+    scanRoots: app.scanRoots ?? undefined })
+  const entry = planEntry(plan, result, saved.savedAt)
+  app.plans = app.plans.map(p => p.input === entry.input ? entry : p)
+  const { text, ok } = await activatePlan(result, entry)
+  notice(text, ok)
+})
+
+// 需求列表: read the requirement again through its link (projects or release branches may have been
+// added since the import) and switch every matched repository to the updated release branch.
+export const updatePlan = run(async (saved: SavedPlan) => {
+  try {
+    await applyPlanUpdate(saved, saved.input)
+  } catch (e) {
+    const message = (e as Error).message
+    throw new Error('更新需求失败：' + message
+      + (/登录|权限|授权/.test(message) ? '（可在「导入项目」里重新网页授权后再更新）' : ''))
+  }
+})
+
+// 需求列表: update a requirement from hand-edited text or a changed link. Throws, so the edit
+// dialog can show the error and stay open.
+export async function updatePlanInput(saved: SavedPlan, input: string) {
+  await applyPlanUpdate(saved, input.trim())
+}
+
+async function applyPlanUpdate(saved: SavedPlan, input: string) {
+  if (!input) throw new Error('请填写 wiki 链接或项目文字')
+  const parsed = await call<Pick<ProjectPlan, 'title' | 'groups'>>('parse_project', { input })
+  const plan: ProjectPlan = { ...parsed, kind: saved.kind, input }
+  const result = await call('repos', { all: true, plan, switchBranches: true, refreshScan: true, withSnapshot: true,
+    scanRoots: app.scanRoots ?? undefined })
+  const entry = planEntry(plan, result, saved.savedAt)
+  if (saved.input === entry.input) app.plans = app.plans.map(p => p.input === entry.input ? entry : p)
+  else app.plans = [entry, ...app.plans.filter(p => p.input !== entry.input && p.input !== saved.input)]
+  const { text, ok } = await activatePlan(result, entry)
+  notice([planChanges(saved, plan), text].filter(Boolean).join('\n'), ok)
+}
+
+// 需求列表: forget a requirement (repositories are not touched); its view falls back to the next one.
+export const removePlan = run(async (saved: SavedPlan) => {
+  const remaining = app.plans.filter(p => p.input !== saved.input)
+  app.plans = remaining
+  prefs.setItem('gp-project-plans', JSON.stringify(remaining))
+  if (app.plan?.input !== saved.input) return
+  const next = remaining[0]
+  if (next) {
+    app.plan = next
+    prefs.setItem('gp-project-plan', JSON.stringify(next))
+    app.filter = ''
+    await refreshRepos()
+  } else {
+    app.plan = null
+    prefs.removeItem('gp-project-plan')
+    app.scopeMode = 'follow'
+    await refreshRepos()
+  }
+})
+
+function planEntry(plan: ProjectPlan, result: any, savedAt: number): SavedPlan {
+  return { ...plan, savedAt, matched: Object.keys(result.context.plan.repos).length }
+}
+
+async function activatePlan(result: any, entry: SavedPlan) {
+  app.plan = entry
   app.scopeMode = 'project'
-  prefs.setItem('gp-project-plan', JSON.stringify(plan))
+  prefs.setItem('gp-project-plans', JSON.stringify(app.plans))
+  prefs.setItem('gp-project-plan', JSON.stringify(entry))
+  app.filter = ''
   clearDiff()
   await refreshRepos(result)
+  return projectNotice(result)
+}
+
+// What an update changed in a requirement: services added or dropped, and new release branches.
+function planChanges(before: ProjectPlan, after: ProjectPlan) {
+  const branchesOf = (p: ProjectPlan) => {
+    const kinds = p.kind === 'all' ? '' : p.kind
+    const map = new Map<string, { name: string; branches: string[] }>()
+    for (const g of p.groups) {
+      for (const s of g.services) {
+        if (kinds && s.kind !== kinds) continue
+        const key = s.name.toLowerCase()
+        const entry = map.get(key) || { name: s.name, branches: [] }
+        if (g.branch && !entry.branches.includes(g.branch)) entry.branches.push(g.branch)
+        map.set(key, entry)
+      }
+    }
+    return map
+  }
+  const old = branchesOf(before), now = branchesOf(after)
+  const added = [...now.values()].filter(s => !old.has(s.name.toLowerCase())).map(s => s.name)
+  const removed = [...old.values()].filter(s => !now.has(s.name.toLowerCase())).map(s => s.name)
+  const moved = [...now.entries()].filter(([key, s]) => {
+    const was = old.get(key)
+    return was && was.branches.join(' / ') !== s.branches.join(' / ')
+  }).map(([key, s]) => `${s.name}（${old.get(key)!.branches.join(' / ') || '无'} → ${s.branches.join(' / ') || '无'}）`)
+  const lines = [
+    added.length ? '新增服务：' + added.join('、') : '',
+    removed.length ? '移除服务：' + removed.join('、') : '',
+    moved.length ? '分支变更：' + moved.join('；') : '',
+  ].filter(Boolean)
+  return lines.length ? '需求已更新：\n' + lines.join('\n') : '需求已更新：没有新增服务或分支变更'
+}
+
+// Notice after an import or a requirement switch: repositories found, stashed changes, failures, missing.
+function projectNotice(result: any) {
   const matched = Object.entries<PlanRepo>(result.context.plan.repos)
   const failed = matched.filter(([, r]) => r.error)
+  const stashed = matched.filter(([, r]) => r.stashed)
   const missing: string[] = result.context.plan.missing
-  notice([
+  const text = [
     `找到 ${matched.length} 个仓库，${matched.length - failed.length} 个已在目标分支`,
+    stashed.length ? `已自动储藏改动：${stashed.map(([path]) => baseName(path)).join('、')}（切换分支前储藏，可在提交面板「弹出」里恢复）` : '',
     ...failed.map(([path, r]) => `${baseName(path)} 未切换：${r.error}`),
     missing.length ? '本地未找到：' + missing.join('、') : '',
-  ].filter(Boolean).join('\n'), !failed.length && !missing.length)
+  ].filter(Boolean).join('\n')
+  return { text, ok: !failed.length && !missing.length }
 }
 
 /* ---------- diff panel ---------- */
@@ -101,6 +276,62 @@ export function clearDiff() { app.diff = null; app.activeKey = '' }
 export async function listRepoDir(repo: string, path: string): Promise<TreeEntry[]> {
   return call('list_dir', { repo, path })
 }
+
+// 文件和目录: open a repository file or directory in Finder / Explorer / xdg-open.
+export const revealInFolder = run(async (repo: string, path: string, kind: 'dir' | 'file') => {
+  await call('open_in_folder', { repo, path, kind })
+})
+
+// 文件和目录: create, rename, delete, copy/cut and paste inside the repository tree.
+export const createRepoEntry = run(async (repo: string, parent: string, kind: 'file' | 'dir') => {
+  const values = await ask((kind === 'dir' ? '新建文件夹' : '新建文件') + '\n在 ' + (parent || '仓库根目录') + ' 中创建',
+    '创建', [{ label: kind === 'dir' ? '文件夹名称' : '文件名', placeholder: kind === 'dir' ? '例如 docs' : '例如 README.md' }])
+  if (!values) return
+  const name = values[0]
+  if (!name) { notice('请输入名称'); return }
+  const result = await call('create_entry', { repo, path: parent, name, kind })
+  if (result.snapshot) updateRepo(result.snapshot)
+  notice((kind === 'dir' ? '已新建文件夹：' : '已新建文件：') + result.path, true)
+  return result as { path: string; kind: 'file' | 'dir'; name: string }
+})
+
+export const renameRepoEntry = run(async (repo: string, path: string, current: string) => {
+  const values = await ask('重命名\n' + path, '保存', [{ label: '新名称', value: current }])
+  if (!values) return
+  const name = values[0]
+  if (!name) { notice('请输入名称'); return }
+  if (name === current) return
+  const result = await call('rename_entry', { repo, path, name })
+  if (result.snapshot) updateRepo(result.snapshot)
+  notice('已重命名：' + result.path, true)
+  return result as { path: string; oldPath: string }
+})
+
+export const deleteRepoEntry = run(async (repo: string, path: string, kind: 'file' | 'dir') => {
+  const ok = await ask('删除' + (kind === 'dir' ? '文件夹' : '文件') + '？\n' + path
+    + '\n\n将移到废纸篓，可在废纸篓中恢复。', '移到废纸篓')
+  if (!ok) return
+  const result = await call('delete_entry', { repo, path })
+  if (result.snapshot) updateRepo(result.snapshot)
+  notice('已移到废纸篓：' + path, true)
+  return result as { path: string }
+})
+
+export function copyRepoEntry(repo: string, path: string, cut = false) {
+  app.fileClipboard = { repo, paths: [path], cut }
+  notice((cut ? '已剪切：' : '已复制：') + path, true)
+}
+
+export const pasteRepoEntries = run(async (repo: string, target: string) => {
+  const clip = app.fileClipboard
+  if (!clip || !clip.paths.length) { notice('剪贴板为空'); return }
+  const result = await call('paste_entries', { repo, sourceRepo: clip.repo, sources: clip.paths, target, cut: clip.cut })
+  if (result.snapshot) updateRepo(result.snapshot)
+  if (result.sourceSnapshot) updateRepo(result.sourceSnapshot)
+  if (clip.cut) app.fileClipboard = null
+  notice((clip.cut ? '已移动 ' : '已粘贴 ') + result.paths.length + ' 个项目', true)
+  return result as { paths: string[] }
+})
 
 export async function openRepoFile(repo: string, path: string) {
   const key = 'file:' + repo + ':' + path
@@ -222,9 +453,14 @@ export const commit = run(async () => {
 
 export const stash = run(async () => {
   if (!app.state?.files.length) throw new Error('工作区没有改动，无需储藏')
-  const result = await call('stash')
+  const answer = await ask('储藏全部改动\n把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净。可以给这次储藏写个说明，之后在「弹出」里更容易认出它。', '储藏', [
+    { label: '储藏说明（可不填）', placeholder: '例如：切需求前的临时改动' },
+  ])
+  if (!answer) return
+  const message = answer[0]
+  const result = await call('stash', message ? { message } : {})
   clearDiff(); render(result)
-  notice('已储藏全部改动，工作区已恢复干净（共 ' + result.stashCount + ' 条储藏）', true)
+  notice('已储藏全部改动' + (message ? '「' + message + '」' : '') + '，工作区已恢复干净（共 ' + result.stashCount + ' 条储藏）', true)
 })
 
 export const stashFile = run(async (path: string) => {

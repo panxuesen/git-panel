@@ -1,12 +1,15 @@
 # git-panel
 
-本地 Git 工作台：一个运行在 `127.0.0.1:4368` 的网页面板，自动跟随 Claude 桌面端、Codex 或 DeepSeek Harness 当前会话所在的项目，在浏览器里完成常用 Git 操作。
+本地 Git 工作台：一个运行在 `127.0.0.1:4368` 的网页面板，自动跟随 Claude 桌面端、Codex、DeepSeek Harness 或 WorkBuddy 当前会话所在的项目，在浏览器里完成常用 Git 操作。
 
 ## 功能
 
 - 多仓库总览：全部检查更新、全部拉取、全部推送
+- 最近打开：跟随 agent 时出现过的项目会自动记录，顶栏「最近打开」按钮可查看全部记录并切换回对应项目
+- 文件和目录操作：在仓库列表或文件树中右键，可新建文件 / 文件夹、重命名、复制 / 剪切 / 粘贴（支持跨仓库）、删除到废纸篓，以及「在文件夹中打开」（macOS 访达 / Windows 资源管理器 / Linux 文件管理器）
+- 文件图标与忽略文件：文件树使用 VS Code Icons（Iconify）图标集，按文件类型和文件夹名称显示彩色图标；被 Git 忽略的文件和目录暗色显示
 - 项目导入：粘贴 wiki 链接或发布文案，按前端 / 后端 / 所有筛选，列出本地对应仓库和需求名，并切换到各自的 release 分支
-- 更改列表、暂存 / 取消暂存 / 丢弃、提交、贮藏
+- 更改列表、暂存 / 取消暂存 / 丢弃、提交、贮藏（储藏时可填写说明，可不填）、弹出
 - 分支切换、编辑和删除本地/远端分支、拉取（快进或合并）、推送、远端设置。远端改名使用原子推送并更新本地跟踪设置，受默认分支及保护规则限制。
 - 提交图、回滚、检出指定提交
 - 合并冲突处理
@@ -26,7 +29,7 @@ Git Panel 使用 [MIT License](LICENSE) 开源。你可以使用、复制、修�
 
 Git Panel 提供独立的桌面窗口。打开 macOS 的 `Git Panel.app` 或 Windows 便携版目录中的 `Git Panel.exe` 后，应用会自动检测运行环境、补齐缺失依赖并启动本地服务。首次安装期间可以查看启动日志，安装失败时点击「重新检测并启动」。系统权限或安装窗口仍需按操作系统提示确认。
 
-桌面应用内置已经构建好的前端，使用时无需安装 Node.js 或 npm。已运行的 Git Panel 服务会直接复用，默认端口被其他程序占用时自动选择可用端口；关闭桌面窗口后，服务可继续供 Claude/Codex/DeepSeek Harness 使用。
+桌面应用内置已经构建好的前端，使用时无需安装 Node.js 或 npm。已运行的 Git Panel 服务会直接复用，默认端口被其他程序占用时自动选择可用端口；关闭桌面窗口后，服务可继续供 Claude/Codex/DeepSeek Harness/WorkBuddy 使用。
 
 ### 从源码打包
 
@@ -101,7 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Start
 | Git | 2.38+（合并冲突预检需要较新的 Git） |
 | Python | 3.9+，运行后端；仅使用标准库，无需 pip 安装第三方包 |
 | Node.js / npm | Node.js 20.19.0 至 20.x 最新版，或 22.12+，构建前端 |
-| macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex / DeepSeek Harness 当前会话时使用 |
+| macOS Command Line Tools / Swift | macOS 自动跟随 Claude / Codex / DeepSeek Harness / WorkBuddy 当前会话时使用 |
 | Agent 或自定义 AI API | 生成提交说明时使用，默认跟随当前 Agent；自定义免密接口可留空 Key |
 
 无需安装 Kiro Proxy、Docker、MySQL 或 Redis。
@@ -142,20 +145,23 @@ py -3 server.py --port 4368
 
 ### 首次配置
 
-- **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序；自动模式没有可跟随的桌面项目时会显示本机克隆目录，也可选择“查看全部仓库”并通过 `--root` 指定扫描目录。
+- **macOS 辅助功能权限**：在“系统设置 → 隐私与安全性 → 辅助功能”中允许运行服务的程序访问，用于读取当前会话。Windows 暂不支持 macOS 专用的会话自动识别程序；自动模式没有可跟随的桌面项目时会显示本机克隆目录，也可选择“自定义扫描范围”并通过 `--root` 指定扫描目录。
 - **Git 提交身份**：使用已有设置，也可在页面设置仓库提交人。若需要全局配置，执行 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"`。
 - **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
 - **AI 提交说明**：默认使用当前 Agent 的独立命令行请求（Codex、Claude Code 或 DeepSeek Harness headless），复用其配置与认证。Claude 桌面端使用第三方兼容网关时，会读取当前生效的网关及模型配置；官方模式或独立 Claude Code 则使用命令行已有认证与模型设置。Codex 沿用当前线程的模型及提供方和用户的 CLI 配置；DeepSeek Harness 沿用桌面端的模型、第三方提供方路由与共享凭据。Claude 第三方兼容网关使用同一模型的非流式请求生成提交说明。未识别到 Agent 或调用失败时会提示错误。也可在顶栏“API 配置”切换为自定义 API。推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
-- **项目导入**：先在「查看全部仓库」中设置扫描范围，再在顶栏范围下拉中选「项目」，粘贴 wiki（Confluence）链接或含「前端服务 / 后端服务 / release分支」的文字。按目录名匹配本地仓库，匹配不到时使用远端地址中的仓库名，仍匹配不到时忽略服务名的 `pc-` 前缀（如 `pc-admin-data-screen` 对应本地目录 `admin-data-screen`）；有未提交改动的仓库不会切换分支。wiki 需要登录时可填写用户名和密码，或只填个人访问令牌；读取成功后以明文保存在本机 `~/.config/git-panel/wiki.json`，仅发送给同一 wiki 地址。
+- **最近打开**：在「跟随 agent」模式下，面板显示过的项目会自动记录到顶栏的「最近打开」按钮（保存在浏览器本地，最新的在最前）。点击按钮打开浮层，可搜索、点击切换到该项目查看，或点「移除」从记录中删除；切换查看不会改变 agent 当前所在的项目，在范围下拉里重新选择「跟随 agent」即可恢复跟随。
+- **项目导入**：先在顶栏范围下拉中选「自定义扫描范围」并设置扫描范围，再选「跟随项目」，粘贴 wiki（Confluence）链接或含「前端服务 / 后端服务 / release分支」的文字。按目录名匹配本地仓库，匹配不到时使用远端地址中的仓库名，仍匹配不到时忽略服务名的 `pc-` 前缀（如 `pc-admin-data-screen` 对应本地目录 `admin-data-screen`）；有未提交改动的仓库会先自动储藏（`git stash`，可在提交面板的「弹出」里恢复）再切换，切换失败时自动还原。每次导入的需求保存在顶栏的「需求」下拉里：点击可切换到该需求并把仓库切到它对应的 release 分支；链接导入的需求可点「更新」按原链接重新获取最新的项目和 release 分支（需求中途可能新增服务），也可点「编辑」手动修改 wiki 链接或发布文案后保存更新，更新结果会列出新增/移除的服务和分支变更。wiki 需要登录时可点「网页授权」：直接读取本机浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Firefox）中该 wiki 的已登录会话，未登录时会打开 wiki 登录页、登录后自动完成（macOS 首次会询问一次钥匙串权限）；也可在「账号密码授权」中填写用户名和密码（Confluence 6.x 通过登录表单换取会话 Cookie，过期后自动重新登录）或 Confluence 7.9+ 的个人访问令牌。登录信息和会话以明文保存在本机 `~/.config/git-panel/wiki.json`，仅发送给同一 wiki 地址。
 - **Claude Code 入口**：首次启动服务时，如果检测到 Claude Code 已安装，会自动注册 SessionStart 钩子，便于在桌面端打开 Git Panel。
 - **DeepSeek Harness（DSH）**：项目来源选「DeepSeek Harness」即可跟随当前 DSH 会话的项目；macOS 上保持「自动识别」并把 DSH 切到前台也会自动跟随。会话与项目从 `$DSH_HOME`（默认 `~/.dsh`）读取。服务启动时还会自动在已安装的 DSH profile 中启用随项目附带的联动插件，无需手动安装。
+- **WorkBuddy**：项目来源选「WorkBuddy」即可跟随当前 WorkBuddy 会话的项目；macOS 上保持「自动识别」并把 WorkBuddy 切到前台也会自动跟随。会话与项目从 WorkBuddy 的本地数据库读取（`$WORKBUDDY_HOME/workbuddy.db`，默认 `~/.workbuddy-ai`，兼容 `~/.workbuddy`）；当前显示的是哪个会话优先从 WorkBuddy daemon 自己的日志（`logs/daemon.log`）中切换会话时立即写入的 `foreground session changed` 一行按增量读取（只读新增部分），**切换会话后立即跟随，不需要先发消息**；日志读不到时再退回窗口 sessionStorage（`app/session/Session Storage` 里的 `daemon-recovery-conversation`，Chromium 写盘较慢），仍读不到则退回正在运行、其次是最近活跃的会话。
+- **Agent 目录自动忽略**：仓库被列出时会自动把 `.claude/`、`.codex/`、`.dsh/`、`.workbuddy/`、`.workbuddy-ai/` 写入该仓库的 `.git/info/exclude`，Agent 在项目里生成的这些本地目录不会出现在 git status 里，也不会被提交；不改动 `.gitignore` 和已跟踪文件。
 
 常用参数：
 
 | 参数 | 说明 |
 | --- | --- |
 | `--port` | 监听端口，默认 `4368` |
-| `--root` | 扫描仓库的目录，可重复；默认不扫描任何目录；全部仓库模式可通过「设置扫描范围」选择目录，点击「刷新」重新扫描 |
+| `--root` | 扫描仓库的目录，可重复；默认不扫描任何目录；自定义扫描范围模式可通过「设置扫描范围」选择目录，点击「刷新」重新扫描 |
 | `--no-claude-hook` | 不在 Claude Code 设置里注册 SessionStart 钩子 |
 | `--no-dsh-plugin` | 不自动在 DeepSeek Harness profile 中启用 Git Panel 联动插件 |
 | `--no-reload` | 关闭热更新 |
@@ -205,6 +211,6 @@ cd web && npm run dev
 | `web/src/store.ts` | 共享状态、`call()` 和忙碌状态 |
 | `web/src/hot.ts` | 跟随前台项目、热更新和刷新后恢复视图 |
 | `web/src/lib/` | 语法高亮、补丁解析、提交图布局、格式化 |
-| `claude-session.swift` | 读取 Claude 桌面端当前会话 ID、识别 Claude / Codex / DeepSeek Harness 前台应用的辅助程序 |
+| `claude-session.swift` | 读取 Claude 桌面端当前会话 ID、识别 Claude / Codex / DeepSeek Harness / WorkBuddy 前台应用的辅助程序 |
 | `ensure-launch-entry.py` | Claude Code SessionStart 钩子，写入 `.claude/launch.json` 入口 |
 | `dsh-plugin/` | DeepSeek Harness 客户端插件：立即上报当前会话，切换项目不用等待 localStorage 落盘 |

@@ -1,6 +1,6 @@
 // Shapes of what server.py returns. Only the fields the page reads are listed.
 export interface FileEntry { code: string; path: string; old: string }
-export interface TreeEntry { name: string; path: string; kind: 'dir' | 'file' }
+export interface TreeEntry { name: string; path: string; kind: 'dir' | 'file'; ignored?: boolean }
 export interface FileContent { content: string; binary: boolean; tooLarge: boolean; size: number; editable: boolean; revision?: string }
 export interface FileDraft { content: string; original: string; revision: string }
 export interface Branch {
@@ -45,6 +45,10 @@ export interface Scope {
   project: string | null; name?: string; source?: string; manual?: boolean
   all?: boolean; plan?: PlanMatch; scanRoots?: string[]; reason?: string; id?: string; session?: string
 }
+// A project that appeared while following the agent (最近打开).
+export interface RecentProject { path: string; name: string; source: string; at: number }
+// File-tree entries copied or cut in the panel, waiting to be pasted.
+export interface FileClipboard { repo: string; paths: string[]; cut: boolean }
 // An imported release plan (项目), and what the scan matched it to.
 export type ServiceKind = 'frontend' | 'backend'
 export interface PlanGroup {
@@ -52,9 +56,11 @@ export interface PlanGroup {
   services: { name: string; kind: ServiceKind }[]
 }
 export interface ProjectPlan { title: string; groups: PlanGroup[]; kind: 'all' | ServiceKind; input: string }
+// A requirement in the 需求列表: an imported plan plus when it was imported and how many repositories it matched.
+export interface SavedPlan extends ProjectPlan { savedAt: number; matched?: number }
 export interface PlanRepo {
   name: string; kinds: ServiceKind[]; branches: string[]; modules: string[]; codes: string[]; titles: string[]
-  switched?: boolean; error?: string
+  switched?: boolean; stashed?: boolean; error?: string
 }
 export interface PlanMatch { repos: Record<string, PlanRepo>; missing: string[] }
 export interface CommitFile { status: string; path: string; old: string; add: number | null; del: number | null }

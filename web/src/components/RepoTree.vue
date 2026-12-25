@@ -2,7 +2,7 @@
 import type { TreeEntry } from '../lib/types'
 import FileIcon from './FileIcon.vue'
 
-const props = defineProps<{
+defineProps<{
   repo: string
   parent: string
   depth: number
@@ -16,17 +16,19 @@ const props = defineProps<{
 const emit = defineEmits<{
   toggle: [repo: string, path: string]
   file: [repo: string, path: string]
+  menu: [repo: string, entry: TreeEntry, event: MouseEvent]
 }>()
 </script>
 
 <template>
   <div class="tree-level" role="group">
     <template v-for="entry in entries" :key="entry.path">
-      <button class="tree-item" :class="{ active: activeKey === 'file:' + repo + ':' + entry.path }"
+      <button class="tree-item" :class="{ active: activeKey === 'file:' + repo + ':' + entry.path, ignored: entry.ignored }"
               :style="{ paddingLeft: (depth * 14 + 6) + 'px' }"
               :aria-expanded="entry.kind === 'dir' ? open.has(entry.path) : undefined"
-              :title="entry.path"
-              @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)">
+              :title="entry.path + (entry.ignored ? '\n已被 Git 忽略' : '')"
+              @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)"
+              @contextmenu.prevent.stop="emit('menu', repo, entry, $event)">
         <span class="tree-caret" aria-hidden="true">{{ entry.kind === 'dir' ? (open.has(entry.path) ? '▾' : '▸') : '' }}</span>
         <FileIcon :name="entry.name" :kind="entry.kind" :open="entry.kind === 'dir' && open.has(entry.path)" />
         <span class="tree-name">{{ entry.name }}</span>
@@ -36,7 +38,8 @@ const emit = defineEmits<{
         <div v-if="errors.get(entry.path)" class="tree-message" :style="{ paddingLeft: ((depth + 1) * 14 + 6) + 'px' }">{{ errors.get(entry.path) }}</div>
         <RepoTree v-else :repo="repo" :parent="entry.path" :depth="depth + 1" :entries="children(repo, entry.path)"
                   :open="open" :loading="loading" :errors="errors" :children="children" :active-key="activeKey"
-                  @toggle="(r, p) => emit('toggle', r, p)" @file="(r, p) => emit('file', r, p)" />
+                  @toggle="(r, p) => emit('toggle', r, p)" @file="(r, p) => emit('file', r, p)"
+                  @menu="(r, e, ev) => emit('menu', r, e, ev)" />
       </template>
     </template>
   </div>

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, reactive, ref } from 'vue'
-import { initRepo, listRepoDir, openRepoFile, REPO_ACTIONS, runBatch, runRepoAction, selectRepo, type RepoAction } from '../actions'
+import { clearDiff, copyRepoEntry, createRepoEntry, deleteRepoEntry, initRepo, listRepoDir, openRepoFile, pasteRepoEntries, renameRepoEntry, REPO_ACTIONS, revealInFolder, runBatch, runRepoAction, selectRepo, type RepoAction } from '../actions'
 import { baseName } from '../lib/format'
 import type { Repo, TreeEntry } from '../lib/types'
 import { app } from '../store'
+import { openContextMenu, type ContextMenuItem } from '../ui/contextMenu'
 import { closeDropdown, dd, ddIsOpen, moveDropdownAnchor, openDropdown, type DdConfig } from '../ui/dropdown'
 import { usePanel } from '../ui/panel'
 import { colDrag, onColDragEnd } from '../ui/colDrag'
@@ -33,7 +34,8 @@ const scopeText = computed(() => {
   if (!s) return ''
   if (s.plan) return '项目 · ' + (app.plan?.title || '未命名') + ({ all: '', frontend: ' · 前端', backend: ' · 后端' })[app.plan?.kind || 'all']
     + (app.repos.length ? '' : ' · 扫描范围内没有找到对应仓库')
-  if (s.all) return s.scanRoots?.length ? '全部仓库' : '尚未设置扫描范围，请点击「设置扫描范围」'
+  if (s.all) return s.scanRoots?.length ? '自定义扫描范围' : '尚未设置扫描范围，请点击「设置扫描范围」'
+  if (s.source === '最近打开' && s.project) return '最近打开 · ' + s.name
   if (s.source === '本机' && s.project) return '本机项目 · ' + s.name
   if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
   if (s.reason === 'no-foreground-agent') return '请激活 Claude、Codex 或 DeepSeek Harness 窗口'
@@ -42,6 +44,10 @@ const scopeText = computed(() => {
     'no-session': '未找到 DeepSeek Harness 会话，请先在 DeepSeek Harness 中打开项目',
     'unavailable': '无法读取 DeepSeek Harness 会话信息',
   } as Record<string, string>)[s.reason || ''] || '暂时无法识别 DeepSeek Harness 当前会话'
+  if (s.source === 'WorkBuddy') return ({
+    'no-session': '未找到 WorkBuddy 会话，请先在 WorkBuddy 中打开项目',
+    'unavailable': '无法读取 WorkBuddy 会话信息',
+  } as Record<string, string>)[s.reason || ''] || '暂时无法识别 WorkBuddy 当前会话'
   if (s.source === 'Codex') return ({
     'no-project': '当前 Codex 聊天没有关联本地项目或 Git 仓库',
     'invalid-project': '手选的 Codex 项目已不可用',
@@ -99,6 +105,133 @@ async function refreshOpenTrees(event: Event) {
   if (!tree) return
   const paths = [...tree.open].filter(path => tree.loaded.has(path))
   await Promise.all(paths.map(path => loadDir(repo, path)))
+}
+
+/* ---------- file-tree operations ---------- */
+function remapSet(set: Set<string>, oldPath: string, newPath: string | null) {
+  const next = new Set<string>()
+  for (const key of set) {
+    if (key === oldPath || key.startsWith(oldPath + '/')) {
+      if (newPath !== null) next.add(newPath + key.slice(oldPath.length))
+    } else next.add(key)
+  }
+  set.clear()
+  for (const key of next) set.add(key)
+}
+function remapKeys<V>(map: Map<string, V>, oldPath: string, newPath: string | null) {
+  const next = new Map<string, V>()
+  for (const [key, value] of map) {
+    if (key === oldPath || key.startsWith(oldPath + '/')) {
+      if (newPath !== null) next.set(newPath + key.slice(oldPath.length), value)
+    } else next.set(key, value)
+  }
+  map.clear()
+  for (const [key, value] of next) map.set(key, value)
+}
+function remapTree(repo: string, oldPath: string, newPath: string | null) {
+  const tree = trees.get(repo)
+  if (!tree) return
+  remapSet(tree.open, oldPath, newPath)
+  remapSet(tree.loaded, oldPath, newPath)
+  remapSet(tree.loading, oldPath, newPath)
+  remapKeys(tree.entries, oldPath, newPath)
+  remapKeys(tree.error, oldPath, newPath)
+}
+async function reloadParent(repo: string, path: string) {
+  const tree = trees.get(repo)
+  if (!tree) return
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+  if (parent === '') {
+    if (tree.open.has('')) await loadDir(repo, '')
+  } else if (tree.open.has(parent) || tree.loaded.has(parent)) {
+    await loadDir(repo, parent)
+  }
+}
+async function openAndReload(repo: string, path: string) {
+  const tree = treeFor(repo)
+  tree.open.add(path)
+  await loadDir(repo, path)
+}
+function clearActiveFor(repo: string, path: string) {
+  const prefix = 'file:' + repo + ':'
+  if (!app.activeKey.startsWith(prefix)) return
+  const active = app.activeKey.slice(prefix.length)
+  if (active === path || active.startsWith(path + '/')) clearDiff()
+}
+async function newEntry(repo: string, parent: string, kind: 'file' | 'dir') {
+  const result = await createRepoEntry(repo, parent, kind)
+  if (!result) return
+  await openAndReload(repo, parent)
+}
+async function renameEntry(repo: string, entry: TreeEntry) {
+  const result = await renameRepoEntry(repo, entry.path, entry.name)
+  if (!result) return
+  remapTree(repo, entry.path, result.path)
+  clearActiveFor(repo, entry.path)
+  await reloadParent(repo, entry.path)
+}
+async function deleteEntry(repo: string, entry: TreeEntry) {
+  const result = await deleteRepoEntry(repo, entry.path, entry.kind)
+  if (!result) return
+  remapTree(repo, entry.path, null)
+  clearActiveFor(repo, entry.path)
+  await reloadParent(repo, entry.path)
+}
+async function pasteEntry(repo: string, target: string) {
+  const clip = app.fileClipboard
+  if (!clip) return
+  const result = await pasteRepoEntries(repo, target)
+  if (!result) return
+  if (clip.cut) {
+    for (const source of clip.paths) {
+      const name = source.split('/').at(-1) || source
+      const dest = target ? target + '/' + name : name
+      if (clip.repo === repo) remapTree(repo, source, dest)
+      else remapTree(clip.repo, source, null)
+      await reloadParent(clip.repo, source)
+    }
+  }
+  await openAndReload(repo, target)
+}
+function pasteTitle() {
+  const clip = app.fileClipboard
+  return clip ? (clip.cut ? '移动 ' : '粘贴 ') + clip.paths.join('、') + ' 到这里' : '剪贴板为空'
+}
+function entryMenu(repo: string, entry: TreeEntry): ContextMenuItem[] {
+  const items: ContextMenuItem[] = []
+  if (entry.kind === 'dir') {
+    items.push(
+      { label: '新建文件', disabled: app.busy, onClick: () => newEntry(repo, entry.path, 'file') },
+      { label: '新建文件夹', disabled: app.busy, onClick: () => newEntry(repo, entry.path, 'dir') },
+      { label: '粘贴', disabled: app.busy || !app.fileClipboard, title: pasteTitle(), onClick: () => pasteEntry(repo, entry.path) },
+      { label: '', divider: true },
+    )
+  }
+  items.push(
+    { label: '在文件夹中打开', title: entry.kind === 'dir' ? '在访达 / 资源管理器中打开这个文件夹' : '在访达 / 资源管理器中显示这个文件',
+      onClick: () => revealInFolder(repo, entry.path, entry.kind) },
+    { label: '', divider: true },
+    { label: '重命名', disabled: app.busy, onClick: () => renameEntry(repo, entry) },
+    { label: '复制', disabled: app.busy, onClick: () => copyRepoEntry(repo, entry.path) },
+    { label: '剪切', disabled: app.busy, onClick: () => copyRepoEntry(repo, entry.path, true) },
+    { label: '删除', danger: true, disabled: app.busy, onClick: () => deleteEntry(repo, entry) },
+  )
+  return items
+}
+function repoMenu(r: Repo): ContextMenuItem[] {
+  return [
+    { label: '新建文件', disabled: app.busy, onClick: () => newEntry(r.path, '', 'file') },
+    { label: '新建文件夹', disabled: app.busy, onClick: () => newEntry(r.path, '', 'dir') },
+    { label: '粘贴', disabled: app.busy || !app.fileClipboard, title: pasteTitle(), onClick: () => pasteEntry(r.path, '') },
+    { label: '', divider: true },
+    { label: '在文件夹中打开', title: '在访达 / 资源管理器中打开这个仓库文件夹', onClick: () => revealInFolder(r.path, '', 'dir') },
+  ]
+}
+function openTreeMenu(repo: string, entry: TreeEntry, event: MouseEvent) {
+  openContextMenu(event, entryMenu(repo, entry))
+}
+function openRepoMenu(event: MouseEvent, r: Repo) {
+  openContextMenu(event, repoMenu(r))
 }
 
 /* ---------- row actions ---------- */
@@ -230,7 +363,8 @@ function openMore(r: Repo, e: MouseEvent) {
                 :title="'在 ' + app.scope!.project + ' 里创建 master 分支的 Git 仓库，缺少时生成 .gitignore 和 README.md，可同时设置远端地址'"
                 @click.stop="initRepo">初始化 Git 仓库</button>
       </div>
-      <div v-for="r in shown" v-else :key="r.path" class="repo-row" :class="{ selected: app.repo === r.path }">
+      <div v-for="r in shown" v-else :key="r.path" class="repo-row" :class="{ selected: app.repo === r.path }"
+           @contextmenu.prevent.stop="openRepoMenu($event, r)">
         <button class="repo-line" :aria-pressed="app.repo === r.path" :aria-expanded="treeFor(r.path).open.has('')" :disabled="app.busy"
                 :title="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="toggleTree(r)">
           <span class="repo-tree-caret" aria-hidden="true">{{ treeFor(r.path).open.has('') ? '▾' : '▸' }}</span>
@@ -240,6 +374,7 @@ function openMore(r: Repo, e: MouseEvent) {
         </button>
         <div v-if="planOf(r)" class="repo-plan" :title="planText(r)">
           <span>{{ planText(r) }}</span>
+          <em v-if="planOf(r)!.stashed" class="repo-stashed" title="切换分支前自动储藏的改动，可在提交面板「弹出」里恢复">已自动储藏</em>
           <em v-if="offBranch(r)" :title="planOf(r)!.error">{{ planOf(r)!.branches.length ? '目标 ' + planOf(r)!.branches.join(' / ') : '未填写分支' }}</em>
         </div>
         <div class="repo-acts" :data-path="r.path">
@@ -264,7 +399,8 @@ function openMore(r: Repo, e: MouseEvent) {
           <div v-else-if="treeFor(r.path).loading.has('')" class="tree-message">正在读取目录…</div>
           <RepoTree v-else :repo="r.path" parent="" :depth="0" :entries="childEntries(r.path, '')"
                     :open="treeFor(r.path).open" :loading="treeFor(r.path).loading" :errors="treeFor(r.path).error"
-                    :children="childEntries" :active-key="app.activeKey" @toggle="toggleDir" @file="viewFile" />
+                    :children="childEntries" :active-key="app.activeKey" @toggle="toggleDir" @file="viewFile"
+                    @menu="openTreeMenu" />
         </div>
       </div>
     </div>

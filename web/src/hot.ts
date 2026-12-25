@@ -16,7 +16,7 @@ import { dd } from './ui/dropdown'
 let tracking = false
 async function checkProject() {
   const mode = app.followSource
-  if (tracking || app.busy || document.hidden || (app.scopeMode !== 'follow' && mode !== 'auto')) return
+  if (tracking || app.busy || document.hidden || app.scopeMode === 'recent' || (app.scopeMode !== 'follow' && mode !== 'auto')) return
   if (mode === 'codex' && app.codexProject) return
   tracking = true
   const currentScope = app.scope
@@ -124,8 +124,15 @@ async function hotRestore() {
   let s: any
   try { s = JSON.parse(raw) } catch (_) { return false }
   if (Date.now() - s.at > 60000) return false   // only right after a hot reload
-  app.scopeMode = s.scopeMode === 'project' && !app.plan ? 'follow' : s.scopeMode || 'follow'
-  await refreshRepos()
+  app.scopeMode = s.scopeMode === 'project' && !app.plan ? 'follow'
+    : s.scopeMode === 'recent' && !app.recentProject ? 'follow' : s.scopeMode || 'follow'
+  try { await refreshRepos() } catch (e) {
+    if (app.scopeMode !== 'recent') throw e
+    app.scopeMode = 'follow'
+    app.recentProject = ''
+    sessionPrefs.removeItem('git-panel-recent-project')
+    await refreshRepos()
+  }
   if (s.repo && app.repos.some(r => r.path === s.repo) && app.repo !== s.repo) { app.repo = s.repo; await load() }
   if (app.repo !== s.repo) return true
   app.message = s.message || ''

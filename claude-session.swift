@@ -39,6 +39,7 @@ if CommandLine.arguments.contains("--foreground-agent") {
     case "com.openai.codex": print("codex")
     case "com.anthropic.claudefordesktop": print("claude")
     case "com.deepseek.dsh": print("dsh")
+    case "com.workbuddy.workbuddy-ai", "com.tencent.workbuddy.mac": print("workbuddy")
     default: break
     }
     exit(0)

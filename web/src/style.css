@@ -83,21 +83,25 @@ section{background:linear-gradient(180deg,#1d2a30,var(--panel));border:1px solid
 .repo-batch button.loading{padding-left:22px}
 .repo-batch button.loading::before{left:7px}
 .scope-loading{font-size:11px;color:var(--muted)}
+/* 需求列表 / 最近打开 dropdowns in the top bar: show the active item, truncated to fit. */
+#plan-picker,#recent-picker{max-width:240px}
+#plan-picker .plan-pick-label,#recent-picker .plan-pick-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo-plan{flex:1 0 100%;min-width:0;display:flex;align-items:baseline;gap:6px;padding:0 4px 2px 20px;font-size:11px;color:var(--muted)}
 .repo-plan>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo-plan>em{flex:none;font-style:normal;color:#e2b93d}
+.repo-plan>em.repo-stashed{color:#9fd6c5}
 .repo-tree{flex:1 0 100%;min-width:0;border-top:1px solid var(--line);padding:4px 0 1px;max-height:320px;overflow:auto}
 .tree-level{min-width:max-content}
 .tree-item{display:flex;width:100%;min-width:100%;align-items:center;gap:4px;border:0;border-radius:3px;background:transparent;padding:2px 6px;text-align:left;font:11.5px/1.45 var(--mono);color:#c7d3d0}
 .tree-item:hover:not(:disabled){background:var(--hover);border:0}
 .tree-item.active{background:#214139;color:var(--accent)}
 .tree-caret{width:10px;flex:none;color:#788c89;font:10px system-ui}
-.file-type-icon{width:17px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:3px;font:700 8px/1 var(--mono);color:#98aaa7}
-.file-type-icon svg{width:16px;height:14px;fill:#d4b66f}
-.file-type-ts{color:#5aa9e6}.file-type-js{color:#e5cd62}.file-type-vue{color:#65c99a}.file-type-html{color:#e9895b}.file-type-css{color:#8b8ee8}
-.file-type-json,.file-type-config{color:#d4b66f}.file-type-markdown,.file-type-readme{color:#75bdf2}.file-type-python{color:#7eb2d6}.file-type-go{color:#55c5d8}
-.file-type-rs{color:#d69263}.file-type-java,.file-type-kt,.file-type-kts{color:#e17f7f}.file-type-cs{color:#a98ad4}.file-type-image{color:#c58bd5}
-.file-type-terminal{color:#79c58a}.file-type-archive{color:#c8a66b}.file-type-dockerfile{color:#58a9e7}.file-type-gitignore,.file-type-gitattributes{color:#e98b65}
+.file-type-icon{width:17px;height:17px;flex:none;display:inline-flex;align-items:center;justify-content:center}
+.file-type-icon svg{width:17px;height:17px;display:block}
+.tree-item.ignored{color:#667a77;opacity:.62}
+.tree-item.ignored .file-type-icon{opacity:.55;filter:saturate(.35)}
+.tree-item.ignored:hover:not(:disabled){color:#8fa3a0;opacity:.8}
+.tree-item.ignored.active{color:#6f9e92;opacity:.85}
 .tree-name{white-space:nowrap}
 .tree-loading{margin-left:auto;padding-left:12px;color:var(--muted);font:10.5px system-ui}
 .tree-message{padding:4px 8px;color:var(--muted);font:11px system-ui;white-space:normal}
@@ -352,6 +356,12 @@ tr.cf-ours-mark td{background:#1d4434}tr.cf-theirs-mark td{background:#1b3c5c}tr
 .dd-foot{border-top:1px solid var(--line);padding:6px;display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
 .dd-foot{flex-wrap:wrap}
 .dd-foot button{margin-left:auto}
+/* Right-click menu for repository rows and file-tree entries. */
+.ctx-menu{position:fixed;z-index:40;min-width:160px;max-width:calc(100vw - 16px);padding:4px;background:#203038;border:1px solid #536a74;border-radius:8px;box-shadow:0 14px 36px #000b,0 0 0 1px #ffffff0a;display:flex;flex-direction:column;gap:2px;outline:none}
+.ctx-item{display:flex;align-items:center;width:100%;text-align:left;font-size:12px;padding:5px 10px;border:0;border-radius:5px;background:transparent;box-shadow:none;white-space:nowrap}
+.ctx-item:hover:not(:disabled),.ctx-item:focus-visible{background:var(--hover);border:0;outline:none}
+.ctx-item.danger{color:var(--red)}
+.ctx-sep{height:1px;margin:3px 4px;background:var(--line)}
 html,body{width:100%;height:100%;max-width:100%;overflow:hidden}
 body{min-height:0}
 #app{height:100%;flex:1 1 0}

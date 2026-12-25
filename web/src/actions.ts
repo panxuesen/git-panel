@@ -6,7 +6,7 @@ import { hideTip } from './ui/tip'
 import { baseName, hasUnstaged, isConflict, shortDate, trackBadges } from './lib/format'
 import { prefs } from './lib/storage'
 import type { DdButton, DdItem } from './ui/dropdown'
-import type { CommitDetail, ConflictView, FileContent, Pushed, RemoteBranch, Repo, Snapshot, TreeEntry } from './lib/types'
+import type { CommitDetail, ConflictView, FileContent, PlanRepo, ProjectPlan, Pushed, RemoteBranch, Repo, Snapshot, TreeEntry } from './lib/types'
 
 /* ---------- selected repository ---------- */
 export function render(s: Snapshot) {
@@ -51,13 +51,13 @@ export function selectRepo(path: string) {
   return run(async () => { app.repo = path; app.message = ''; app.generatedMessage = null; await load() })()
 }
 
-const scopeKey = (c: any) => (c.all ? 'all' : (c.source || '') + ':' + (c.project || c.reason))
+const scopeKey = (c: any) => (c.plan ? 'plan' : c.all ? 'all' : (c.source || '') + ':' + (c.project || c.reason))
 
 export async function refreshRepos(result?: any, refreshScan = false) {
   // Let the first response carry the selected snapshot: otherwise a scope switch needs
   // a second (snapshot) round trip before the page can show the new project.
-  result ??= await call('repos', { all: app.allRepos, refreshScan, withSnapshot: true,
-    scanRoots: app.scanRoots ?? undefined })
+  result ??= await call('repos', { all: app.scopeMode !== 'follow', refreshScan, withSnapshot: true,
+    scanRoots: app.scanRoots ?? undefined, plan: app.scopeMode === 'project' ? app.plan : undefined })
   const previous = app.scope && scopeKey(app.scope)
   app.scope = result.context
   app.repos = result.repos
@@ -71,6 +71,28 @@ export async function refreshRepos(result?: any, refreshScan = false) {
   if (!app.repo) { app.state = null; app.openCommits.clear(); clearDiff(); return }
   if (result.snapshot?.path === app.repo) render(result.snapshot)
   else await load()
+}
+
+// 项目: read a release plan from text or a wiki link, list its local repositories and switch
+// each one to its release branch. Throws, so the dialog can show the error and stay open.
+export async function importProject(input: string, kind: ProjectPlan['kind'], login?: { username: string; secret: string }) {
+  const parsed = await call<Pick<ProjectPlan, 'title' | 'groups'>>('parse_project', { input, login })
+  const plan: ProjectPlan = { ...parsed, kind, input }
+  const result = await call('repos', { all: true, plan, switchBranches: true, refreshScan: true, withSnapshot: true,
+    scanRoots: app.scanRoots ?? undefined })
+  app.plan = plan
+  app.scopeMode = 'project'
+  prefs.setItem('gp-project-plan', JSON.stringify(plan))
+  clearDiff()
+  await refreshRepos(result)
+  const matched = Object.entries<PlanRepo>(result.context.plan.repos)
+  const failed = matched.filter(([, r]) => r.error)
+  const missing: string[] = result.context.plan.missing
+  notice([
+    `找到 ${matched.length} 个仓库，${matched.length - failed.length} 个已在目标分支`,
+    ...failed.map(([path, r]) => `${baseName(path)} 未切换：${r.error}`),
+    missing.length ? '本地未找到：' + missing.join('、') : '',
+  ].filter(Boolean).join('\n'), !failed.length && !missing.length)
 }
 
 /* ---------- diff panel ---------- */

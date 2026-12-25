@@ -13,15 +13,26 @@ import RepoTree from './RepoTree.vue'
 const { open, toggle } = usePanel('repo')
 const list = ref<HTMLElement>()
 
+/* ---------- 项目: what the imported plan says about a repository ---------- */
+const KIND = { frontend: '前端', backend: '后端' }
+const planOf = (r: Repo) => app.scope?.plan?.repos[r.path]
+function planText(r: Repo) {
+  const p = planOf(r)
+  return p ? [p.titles.join(' / ') || app.plan?.title, p.modules.join(' / '), p.kinds.map(k => KIND[k]).join(' / '), p.codes.join(' / ')].filter(Boolean).join(' · ') : ''
+}
+const offBranch = (r: Repo) => { const p = planOf(r); return !!p && !p.branches.includes(r.branch) }
+
 const shown = computed(() => {
   const q = app.filter.toLowerCase().trim()
-  return app.repos.filter(r => (r.path + ' ' + r.branch).toLowerCase().includes(q))
+  return app.repos.filter(r => (r.path + ' ' + r.branch + ' ' + planText(r)).toLowerCase().includes(q))
 })
 const showInit = computed(() => !app.repos.length && !app.scope?.all && !!app.scope?.project && !app.filter.trim())
 
 const scopeText = computed(() => {
   const s = app.scope
   if (!s) return ''
+  if (s.plan) return '项目 · ' + (app.plan?.title || '未命名') + ({ all: '', frontend: ' · 前端', backend: ' · 后端' })[app.plan?.kind || 'all']
+    + (app.repos.length ? '' : ' · 扫描范围内没有找到对应仓库')
   if (s.all) return s.scanRoots?.length ? '全部仓库' : '尚未设置扫描范围，请点击「设置扫描范围」'
   if (s.source === '本机' && s.project) return '本机项目 · ' + s.name
   if (s.project) return (s.source || 'Claude') + (s.manual ? ' 指定项目 · ' : ' 当前项目 · ') + s.name
@@ -97,7 +108,7 @@ function onRepoAction(r: Repo, a: RepoAction) {
 }
 
 /* ---------- batch actions for every listed repository ---------- */
-const scopeLabel = computed(() => (app.scope?.all ? '扫描范围内全部仓库' : '当前项目的全部仓库'))
+const scopeLabel = computed(() => (app.scope?.plan ? '当前项目的全部仓库' : app.scope?.all ? '扫描范围内全部仓库' : '当前项目的全部仓库'))
 function batchLabel(a: RepoAction) {
   if (app.batch.key === a.key) return `${a.label} ${app.batch.done}/${app.batch.total}`
   return a.batchLabel || '全部' + a.label
@@ -227,6 +238,10 @@ function openMore(r: Repo, e: MouseEvent) {
           <em v-if="changesOf(r)" class="repo-dirty" :title="changesOf(r) + ' 个文件有未提交的改动'">{{ changesOf(r) }}</em>
           <span>{{ r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : '' }}</span>
         </button>
+        <div v-if="planOf(r)" class="repo-plan" :title="planText(r)">
+          <span>{{ planText(r) }}</span>
+          <em v-if="offBranch(r)" :title="planOf(r)!.error">{{ planOf(r)!.branches.length ? '目标 ' + planOf(r)!.branches.join(' / ') : '未填写分支' }}</em>
+        </div>
         <div class="repo-acts" :data-path="r.path">
           <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini repo-act"
                   :class="{ loading: app.repoTasks.get(r.path) === a.key }"

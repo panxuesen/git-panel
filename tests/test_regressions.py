@@ -675,5 +675,149 @@ class StartupChecks(unittest.TestCase):
                 server.validate_ai_config([])
 
 
+PLAN_TEXT = """【平台公共】
+1. Story编码：ptgg-2026120101
+2. Story名称：V1.347.0供应链管理看板
+3. 前端服务：pc-admin-data-screen
+4. 前端依赖包：
+5. 后端服务：platform-service、platform-web
+6. 后端依赖包：
+7. release分支：release-2.477.0
+
+【企业管理-行程报表】
+1. Story编码：xxbb-2026120101
+2. Story名称：V1.347.0供应链管理看板
+3. 前端服务：
+4. 前端依赖包：
+5. 后端服务：bi-service
+6. 后端依赖包：
+7. release分支：release-1.114.0
+"""
+
+
+class ProjectImport(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='git-panel-project-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.work = self.root / 'work'
+        self.work.mkdir()
+
+    def clone(self, name, branch, folder=None):
+        """A clone on main whose remote gains `branch` only after the clone."""
+        origin = self.root / 'remotes' / (name + '.git')
+        origin.mkdir(parents=True)
+        server.git(origin, 'init', '--bare', '--initial-branch=main')
+        repo = self.work / (folder or name)
+        repo.mkdir()
+        server.git(repo, 'init', '--initial-branch=main')
+        for key, value in (('user.name', 'test'), ('user.email', 't@example.com'), ('commit.gpgsign', 'false')):
+            server.git(repo, 'config', key, value)
+        (repo / 'a.txt').write_text('a')
+        server.git(repo, 'add', '-A')
+        server.git(repo, 'commit', '-m', 'init')
+        server.git(repo, 'remote', 'add', 'origin', str(origin))
+        server.git(repo, 'push', '-u', 'origin', 'main')
+        server.git(origin, 'branch', branch, 'main')
+        return repo
+
+    def listing(self, kind='all', switch=True):
+        plan = {**server.parse_project({'input': PLAN_TEXT}), 'kind': kind}
+        return server.project_listing({'project': None, 'all': True}, plan, roots=[str(self.work)],
+                                      refresh=True, switch=switch, with_snapshot=True)
+
+    def test_parses_text_and_wiki_markup(self):
+        plan = server.parse_project({'input': PLAN_TEXT})
+        self.assertEqual(plan['title'], 'V1.347.0供应链管理看板')
+        self.assertEqual([(g['module'], g['code'], g['branch'], [(s['name'], s['kind']) for s in g['services']])
+                          for g in plan['groups']], [
+            ('平台公共', 'ptgg-2026120101', 'release-2.477.0',
+             [('pc-admin-data-screen', 'frontend'), ('platform-service', 'backend'), ('platform-web', 'backend')]),
+            ('企业管理-行程报表', 'xxbb-2026120101', 'release-1.114.0', [('bi-service', 'backend')])])
+        markup = ''.join('<p>%s</p>' % line if line.startswith('【') else
+                         '<li>%s</li>' % line[3:].replace('：', '：<span style="color:red">') + '</span>'
+                         for line in PLAN_TEXT.splitlines() if line)
+        self.assertEqual(server.parse_project_text(server.html_text(markup)), plan['groups'])
+        with self.assertRaisesRegex(ValueError, '没有识别到服务'):
+            server.parse_project({'input': '随便一段文字'})
+
+    def test_lists_matches_and_switches_branches(self):
+        front = self.clone('pc-admin-data-screen', 'release-2.477.0')
+        renamed = self.clone('platform-service', 'release-2.477.0', folder='my-platform')
+        dirty = self.clone('platform-web', 'release-2.477.0')
+        absent = self.clone('bi-service', 'release-other')
+        self.clone('unrelated', 'release-2.477.0')
+        (dirty / 'a.txt').write_text('changed')
+        (renamed / 'untracked.txt').write_text('keep')
+        result = self.listing()
+        repos = result['context']['plan']['repos']
+        self.assertEqual(set(repos), {str(p) for p in (front, renamed, dirty, absent)})
+        self.assertEqual({r['path'] for r in result['repos']}, set(repos))
+        branches = {r['path']: r['branch'] for r in result['repos']}
+        self.assertEqual([branches[str(p)] for p in (front, renamed, dirty, absent)],
+                         ['release-2.477.0', 'release-2.477.0', 'main', 'main'])
+        self.assertIn('未提交', repos[str(dirty)]['error'])
+        self.assertIn('都没有', repos[str(absent)]['error'])
+        self.assertEqual((dirty / 'a.txt').read_text(), 'changed')
+        self.assertEqual(server.repo_summary(str(front))['upstream'], 'origin/release-2.477.0')
+        self.assertFalse(self.listing()['context']['plan']['repos'][str(front)]['switched'])
+
+    def test_kind_filter_missing_and_refresh_do_not_switch(self):
+        front = self.clone('pc-admin-data-screen', 'release-2.477.0')
+        plan = self.listing('frontend', switch=False)['context']['plan']
+        self.assertEqual((list(plan['repos']), plan['missing']), ([str(front)], []))
+        self.assertEqual(server.repo_summary(str(front))['branch'], 'main')
+        plan = self.listing('backend')['context']['plan']
+        self.assertEqual((plan['repos'], plan['missing']), ({}, ['platform-service', 'platform-web', 'bi-service']))
+
+    def test_conflicting_branches_are_not_guessed(self):
+        repo = self.clone('bi-service', 'release-1')
+        with self.assertRaisesRegex(ValueError, '多个分支'):
+            server.switch_to_release(str(repo), ['release-1', 'release-2'])
+
+    def test_wiki_link_login_and_redirect(self):
+        seen = []
+        body = json.dumps({'title': '页面', 'body': {'view': {'value': '<p>' + PLAN_TEXT.replace('\n', '</p><p>') + '</p>'}}}).encode()
+
+        class Wiki(server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                seen.append((self.path, self.headers.get('Authorization')))
+                if self.path.startswith('/moved'):
+                    self.send_response(302)
+                    self.send_header('Location', '/rest/api/content/9?expand=body.view')
+                    self.end_headers()
+                    return
+                ok = self.headers.get('Authorization') == 'Bearer token'
+                self.send_response(200 if ok else 403)
+                self.end_headers()
+                if ok:
+                    self.wfile.write(body)
+
+        wiki = server.ThreadingHTTPServer(('127.0.0.1', 0), Wiki)
+        self.addCleanup(wiki.server_close)
+        self.addCleanup(wiki.shutdown)
+        server.threading.Thread(target=wiki.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{wiki.server_port}'
+        link = base + '/pages/viewpage.action?pageId=66521296'
+        with patch.object(server, 'WIKI_CONFIG', self.root / 'conf' / 'wiki.json'):
+            with self.assertRaisesRegex(ValueError, '需要登录'):
+                server.parse_project({'input': link})
+            with self.assertRaisesRegex(ValueError, '无效或没有权限'):
+                server.parse_project({'input': link, 'login': {'username': 'u', 'secret': 'bad'}})
+            self.assertFalse(server.WIKI_CONFIG.exists())
+            plan = server.parse_project({'input': link, 'login': {'username': '', 'secret': 'token'}})
+            self.assertEqual(len(plan['groups']), 2)
+            self.assertEqual(seen[-1][0], '/rest/api/content/66521296?expand=body.view')
+            if os.name != 'nt':
+                self.assertEqual(server.WIKI_CONFIG.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(server.parse_project({'input': link}), plan)
+            with self.assertRaises(ValueError):
+                server.parse_project({'input': base + '/moved'})
+            self.assertEqual([auth for _, auth in seen[-2:]], ['Bearer token', None])
+
+
 if __name__ == '__main__':
     unittest.main()

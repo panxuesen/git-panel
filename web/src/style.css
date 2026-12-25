@@ -80,8 +80,12 @@ section{background:linear-gradient(180deg,#1d2a30,var(--panel));border:1px solid
 .repo-head{flex-wrap:wrap;row-gap:4px}
 .repo-batch{display:flex;flex-wrap:wrap;gap:4px}
 .repo-batch button{white-space:nowrap}
-.repo-batch button.loading,#scope-toggle.loading{padding-left:22px}
-.repo-batch button.loading::before,#scope-toggle.loading::before{left:7px}
+.repo-batch button.loading{padding-left:22px}
+.repo-batch button.loading::before{left:7px}
+.scope-loading{font-size:11px;color:var(--muted)}
+.repo-plan{flex:1 0 100%;min-width:0;display:flex;align-items:baseline;gap:6px;padding:0 4px 2px 20px;font-size:11px;color:var(--muted)}
+.repo-plan>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repo-plan>em{flex:none;font-style:normal;color:#e2b93d}
 .repo-tree{flex:1 0 100%;min-width:0;border-top:1px solid var(--line);padding:4px 0 1px;max-height:320px;overflow:auto}
 .tree-level{min-width:max-content}
 .tree-item{display:flex;width:100%;min-width:100%;align-items:center;gap:4px;border:0;border-radius:3px;background:transparent;padding:2px 6px;text-align:left;font:11.5px/1.45 var(--mono);color:#c7d3d0}

@@ -2,7 +2,7 @@
 import { reactive } from 'vue'
 import { prefs, sessionPrefs, readJson } from './lib/storage'
 import { baseName } from './lib/format'
-import type { CommitDetail, DiffView, FileDraft, Repo, Scope, Snapshot } from './lib/types'
+import type { CommitDetail, DiffView, FileDraft, ProjectPlan, Repo, Scope, Snapshot } from './lib/types'
 
 export const app = reactive({
   state: null as Snapshot | null,     // the selected repository, in full
@@ -10,7 +10,8 @@ export const app = reactive({
   repos: [] as Repo[],                // the repository list
   repo: '',                           // path of the selected repository
   scanRoots: readJson<string[] | null>('gp-scan-roots', null),
-  allRepos: false,                    // 查看全部仓库 instead of following the project
+  scopeMode: 'follow' as 'follow' | 'all' | 'project',  // 跟随项目 / 全部仓库 / 项目 (an imported plan)
+  plan: readJson<ProjectPlan | null>('gp-project-plan', null),
   generatingMessage: false,
   busy: false,                        // a foreground action (run) is in progress
   followSource: sessionPrefs.getItem('git-panel-follow-source') || 'auto',

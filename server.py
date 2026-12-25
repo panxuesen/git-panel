@@ -13,6 +13,8 @@ import shlex
 import platform
 import sqlite3
 from contextlib import closing
+from html.parser import HTMLParser
+import base64
 import subprocess
 import sys
 import threading
@@ -1399,6 +1401,10 @@ def repo_listing(context, *, with_snapshot=False, roots=None, refresh=False):
         paths = discover_all(roots, refresh)
     else:
         paths = discover([context['project']] if context['project'] else [])
+    return summarize_repos(context, paths, with_snapshot)
+
+
+def summarize_repos(context, paths, with_snapshot):
     selected = (context['project'] if context['project'] in paths else paths[0]) if paths and with_snapshot else None
     with ThreadPoolExecutor(max_workers=8) as pool:
         detail = pool.submit(snapshot, selected) if selected else None
@@ -1412,6 +1418,336 @@ def repo_listing(context, *, with_snapshot=False, roots=None, refresh=False):
             else:
                 repos.insert(paths.index(selected), current)
     return {'context': context, 'repos': repos, 'snapshot': current}
+
+
+WIKI_CONFIG = Path.home() / '.config' / 'git-panel' / 'wiki.json'
+WIKI_MAX = 5_000_000
+PROJECT_KINDS = ('frontend', 'backend')
+PROJECT_SECTION = re.compile(r'^\s*【([^】]+)】\s*$')
+PROJECT_FIELD = re.compile(
+    r'^\s*(?:[-*•]\s*)?(?:\d+\s*[.、)）]\s*)?'
+    r'(?:(?P<code>Story\s*编码|需求编码)|(?P<name>Story\s*名称|需求名称?|项目名称)|'
+    r'(?P<frontend>前端(?:服务|项目|仓库|依赖包?))|(?P<backend>后端(?:服务|项目|仓库|依赖包?))|'
+    r'(?P<branch>(?:release\s*)?分支))\s*[:：]\s*(?P<value>.*)$', re.I)
+
+
+class PageText(HTMLParser):
+    """Visible text of a wiki page, one line per block element."""
+    BLOCKS = {'p', 'li', 'ol', 'ul', 'div', 'br', 'tr', 'td', 'th', 'table', 'section',
+              'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre'}
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.hidden = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.hidden += 1
+        elif tag in self.BLOCKS:
+            self.parts.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style'):
+            self.hidden = max(0, self.hidden - 1)
+        elif tag in self.BLOCKS:
+            self.parts.append('\n')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(re.sub(r'\s+', ' ', data))
+
+
+def html_text(markup):
+    parser = PageText()
+    parser.feed(markup)
+    parser.close()
+    return ''.join(parser.parts)
+
+
+def service_names(value):
+    names = []
+    for token in re.split(r'[、,，;；\s]+', re.sub(r'[（(][^）)]*[）)]', ' ', value)):
+        # @scope/pkg@1.2.0 and group/repo.git both name the repository by their last segment.
+        name = re.split(r'[@:]', token.lstrip('@').rstrip('/').rsplit('/', 1)[-1])[0].removesuffix('.git')
+        if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name):
+            names.append(name)
+    return names
+
+
+def parse_project_text(text):
+    """Release-plan text -> [{module, code, name, branch, services: [{name, kind}]}]."""
+    groups, group, pending = [], None, None
+
+    def start(module=''):
+        groups.append({'module': module, 'code': '', 'name': '', 'branch': '', 'services': []})
+        return groups[-1]
+
+    def assign(key, value):
+        if key in PROJECT_KINDS:
+            group['services'].extend({'name': n, 'kind': key} for n in service_names(value))
+        elif key == 'branch':
+            match = re.search(r'[A-Za-z0-9][A-Za-z0-9_./-]*', value)
+            group['branch'] = match.group() if match else ''
+        else:
+            group[key] = value
+
+    for line in text.replace('\xa0', ' ').replace('\u200b', '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        section = PROJECT_SECTION.match(line)
+        if section:
+            group, pending = start(section.group(1).strip()), None
+            continue
+        field = PROJECT_FIELD.match(line)
+        if field:
+            key = next(k for k, v in field.groupdict().items() if v is not None and k != 'value')
+            if group is None or (key == 'code' and group['code']) or (key == 'branch' and group['branch']):
+                group = start()
+            value = field.group('value').strip()
+            assign(key, value)
+            pending = None if value else key
+        elif pending:
+            # Wiki markup may put a value in its own paragraph or table cell.
+            assign(pending, line)
+            pending = None
+    return [g for g in groups if g['services']]
+
+
+def wiki_origin(url):
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        parts = None
+    if not parts or parts.scheme not in ('http', 'https') or not parts.hostname or parts.username or parts.password:
+        raise ValueError('请输入有效的 wiki 链接')
+    return f'{parts.scheme}://{parts.hostname}' + (f':{port}' if port else '')
+
+
+def wiki_logins():
+    try:
+        values = json.loads(WIKI_CONFIG.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return values if isinstance(values, dict) else {}
+
+
+def save_wiki_login(origin, login):
+    WIKI_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    # NamedTemporaryFile creates the file with mode 0600.
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=WIKI_CONFIG.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            json.dump({**wiki_logins(), origin: login}, f, ensure_ascii=False)
+            f.close()
+            temp.replace(WIKI_CONFIG)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def wiki_api_url(url):
+    """The Confluence REST address of a page link, or '' for any other page."""
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parts.query)
+    page = (query.get('pageId') or [''])[0]
+    modern = re.match(r'(.*)/spaces/[^/]+/pages/(\d+)', parts.path)
+    display = re.match(r'(.*)/display/([^/]+)/([^/]+)/?$', parts.path)
+    if page.isdigit() and '/pages/' in parts.path:
+        prefix, target = parts.path.split('/pages/', 1)[0], f'/{page}?expand=body.view'
+    elif modern:
+        prefix, target = modern.group(1), f'/{modern.group(2)}?expand=body.view'
+    elif display:
+        prefix = display.group(1)
+        target = '?' + urllib.parse.urlencode({
+            'spaceKey': urllib.parse.unquote(display.group(2)),
+            'title': urllib.parse.unquote_plus(display.group(3)), 'expand': 'body.view'})
+    else:
+        return ''
+    return f'{wiki_origin(url)}{prefix}/rest/api/content{target}'
+
+
+def fetch_wiki(url, login=None):
+    """Read a wiki page; returns (title, text)."""
+    origin = wiki_origin(url)
+    login = login or wiki_logins().get(origin)
+    api = wiki_api_url(url)
+    request = urllib.request.Request(api or url, headers={
+        'User-Agent': 'git-panel/1.0', 'Accept': 'application/json' if api else 'text/html'})
+    if login:
+        username, secret = login.get('username', ''), login.get('secret', '')
+        # Unredirected: a redirect to another host must never receive the credentials.
+        request.add_unredirected_header('Authorization', (
+            'Basic ' + base64.b64encode(f'{username}:{secret}'.encode()).decode()) if username else 'Bearer ' + secret)
+    denied = ('wiki 登录信息无效或没有权限查看此页面' if login else 'wiki 需要登录才能读取此页面，请填写登录信息'
+              ) + '；也可以直接粘贴页面文字导入'
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            body = response.read(WIKI_MAX + 1)
+            charset = response.headers.get_content_charset() or 'utf-8'
+    except urllib.error.HTTPError as exc:
+        # Confluence answers 404 for pages the visitor may not see.
+        if exc.code in (401, 403, 404):
+            raise ValueError(denied) from exc
+        raise ValueError(f'读取 wiki 失败（HTTP {exc.code}）') from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError(f'无法访问 wiki：{getattr(exc, "reason", exc)}；可以直接粘贴页面文字导入') from exc
+    if len(body) > WIKI_MAX:
+        raise ValueError('wiki 页面过大，请直接粘贴相关文字导入')
+    try:
+        content = body.decode(charset, 'replace')
+    except LookupError:
+        content = body.decode('utf-8', 'replace')
+    if not api:
+        return '', html_text(content)
+    try:
+        page = json.loads(content)
+        if 'results' in page:
+            page = page['results'][0]
+        return str(page.get('title') or ''), html_text(page['body']['view']['value'])
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError(denied) from exc
+
+
+def parse_project(data):
+    source = data.get('input')
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError('请粘贴 wiki 链接或项目文字')
+    source = source.strip()
+    if not re.fullmatch(r'https?://\S+', source, re.I):
+        groups, title = parse_project_text(source), ''
+        if not groups:
+            raise ValueError('没有识别到服务，请确认文字里包含「前端服务：」或「后端服务：」，以及「release分支：」')
+    else:
+        login = data.get('login')
+        if login is not None:
+            if not isinstance(login, dict) or any(not isinstance(login.get(k), str) for k in ('username', 'secret')):
+                raise ValueError('wiki 登录信息格式无效')
+            login = {'username': login['username'].strip(), 'secret': login['secret'].strip()}
+            if (not login['secret'] or ':' in login['username']
+                    or not (login['username'] or re.fullmatch(r'[\x21-\x7e]+', login['secret']))):
+                raise ValueError('请填写有效的 wiki 密码或访问令牌')
+        title, text = fetch_wiki(source, login)
+        groups = parse_project_text(text)
+        if not groups:
+            raise ValueError('没有从 wiki 页面识别到服务，页面可能需要登录；也可以直接粘贴页面文字导入')
+        if login:
+            save_wiki_login(wiki_origin(source), login)
+    names = list(dict.fromkeys(g['name'] for g in groups if g['name']))
+    return {'title': ' / '.join(names) or title, 'groups': groups}
+
+
+def project_services(plan):
+    """Validate an imported plan; one entry per service of the chosen kind."""
+    groups = plan.get('groups') if isinstance(plan, dict) else None
+    if not isinstance(groups, list) or plan.get('kind') not in ('all', *PROJECT_KINDS):
+        raise ValueError('项目数据无效，请重新导入')
+    services = {}
+    for group in groups:
+        if (not isinstance(group, dict) or not isinstance(group.get('services'), list)
+                or any(not isinstance(group.get(k), str) for k in ('module', 'code', 'name', 'branch'))):
+            raise ValueError('项目数据无效，请重新导入')
+        for service in group['services']:
+            if (not isinstance(service, dict) or not isinstance(service.get('name'), str)
+                    or service.get('kind') not in PROJECT_KINDS):
+                raise ValueError('项目数据无效，请重新导入')
+            if plan['kind'] not in ('all', service['kind']):
+                continue
+            entry = services.setdefault(service['name'].casefold(), {
+                'name': service['name'], 'kinds': [], 'branches': [], 'modules': [], 'codes': [], 'titles': []})
+            for key, value in (('kinds', service['kind']), ('branches', group['branch']), ('modules', group['module']),
+                               ('codes', group['code']), ('titles', group['name'])):
+                if value and value not in entry[key]:
+                    entry[key].append(value)
+    return services
+
+
+def remote_repo_names(repo):
+    try:
+        urls = git(repo, 'config', '--get-regexp', r'^remote\..*\.url$', ok=(0, 1)).splitlines()
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return set()
+    return {re.split(r'[/:\\]', u.split(' ', 1)[-1].rstrip('/'))[-1].removesuffix('.git').casefold() for u in urls}
+
+
+def match_project_repos(paths, services):
+    """Repositories of a plan, by folder name or else by the name in a remote URL."""
+    found = {}
+    for path in paths:
+        name = Path(path).name.casefold()
+        if name in services:
+            found[path] = name
+    missing = set(services) - set(found.values())
+    if missing:
+        rest = [p for p in paths if p not in found]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for path, names in zip(rest, pool.map(remote_repo_names, rest)):
+                match = next(iter(sorted(names & missing)), None)
+                if match:
+                    found[path] = match
+    return found
+
+
+def switch_to_release(repo, branches):
+    """Check out the planned branch, tracking the remote one when there is no local copy."""
+    if not branches:
+        raise ValueError('没有填写 release 分支')
+    if len(branches) > 1:
+        raise ValueError('对应多个分支（' + '、'.join(branches) + '），请手动选择')
+    name = branches[0]
+
+    def remote_ref():
+        known = remote_branch_names(repo)
+        remotes = git(repo, 'remote').split()
+        matches = [r for r in sorted(remotes, key=lambda r: r != 'origin') if f'{r}/{name}' in known]
+        if len(matches) > 1 and matches[0] != 'origin':
+            raise ValueError(f'多个远端都有 {name}，请手动选择')
+        return f'{matches[0]}/{name}' if matches else ''
+
+    def local():
+        return next((b for b in branch_list(repo) if b['name'] == name), None)
+
+    if not local() and not remote_ref():
+        for remote in git(repo, 'remote').split():
+            git(repo, 'fetch', '--', remote, limit=120)
+    with repo_lock(repo):
+        if git(repo, 'branch', '--show-current').strip() == name:
+            return False
+        if any(f['code'] != '??' for f in status_files(repo)):
+            raise ValueError('有未提交的改动，请先提交或储藏')
+        if local():
+            local_action('checkout', repo, {'branch': name})
+        else:
+            ref = remote_ref()
+            if not ref:
+                raise ValueError(f'本地和远端都没有 {name}')
+            # Not checkout_remote: a remote name may itself contain a slash.
+            git(repo, 'switch', '--no-overwrite-ignore', '--track', '-c', name, f'refs/remotes/{ref}', limit=60)
+    return True
+
+
+def project_listing(context, plan, *, roots=None, refresh=False, switch=False, with_snapshot=False):
+    services = project_services(plan)
+    roots = scan_roots(roots)
+    if not roots:
+        raise ValueError('尚未设置扫描范围，请先选择本地仓库所在的目录')
+    if not services:
+        raise ValueError('项目里没有所选类型的服务，请换一个导入范围')
+    found = match_project_repos(discover_all(roots, refresh), services)
+    results = {}
+    if switch:
+        def attempt(path):
+            try:
+                return {'switched': switch_to_release(path, services[found[path]]['branches'])}
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                return {'error': '操作超时' if isinstance(exc, subprocess.TimeoutExpired) else str(exc)}
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = dict(zip(found, pool.map(attempt, found)))
+    matched = set(found.values())
+    context = {**context, 'scanRoots': [str(p) for p in roots], 'plan': {
+        'repos': {path: {**services[key], **results.get(path, {})} for path, key in found.items()},
+        'missing': [s['name'] for key, s in services.items() if key not in matched]}}
+    return summarize_repos(context, list(found), with_snapshot)
 
 
 def action(data):
@@ -1428,6 +1764,8 @@ def action(data):
         return {'saved': True}
     if op == 'scan_directories':
         return scan_directories(data.get('path'))
+    if op == 'parse_project':
+        return parse_project(data)
     if op == 'codex_projects':
         return codex_projects()
     if op == 'dsh_current':
@@ -1457,6 +1795,10 @@ def action(data):
         context = follow()
         if data.get('all'):
             context = {'project': None, 'all': True, 'source': context.get('source')}
+            if data.get('plan') is not None:
+                return project_listing(context, data['plan'], roots=data.get('scanRoots'),
+                                       refresh=bool(data.get('refreshScan')), switch=bool(data.get('switchBranches')),
+                                       with_snapshot=bool(data.get('withSnapshot')))
         return repo_listing(context, roots=data.get('scanRoots'), refresh=bool(data.get('refreshScan')),
                             with_snapshot=bool(data.get('withSnapshot')))
     if op == 'watch_status':

@@ -16,17 +16,18 @@ import { dd } from './ui/dropdown'
 let tracking = false
 async function checkProject() {
   const mode = app.followSource
-  if (tracking || app.busy || document.hidden || (app.allRepos && mode !== 'auto')) return
+  if (tracking || app.busy || document.hidden || (app.scopeMode !== 'follow' && mode !== 'auto')) return
   if (mode === 'codex' && app.codexProject) return
   tracking = true
   const currentScope = app.scope
-  const watchingAll = app.allRepos
+  const scopeMode = app.scopeMode
+  const watchingAll = scopeMode !== 'follow'
   const previous: (string | null)[] = [app.scope?.source ?? null]
   if (!watchingAll) previous.push(app.scope?.project || app.scope?.reason || null)
   try {
     const result = await call('watch_project', { previous, all: watchingAll })
     if (!result || app.busy || document.hidden || app.scope !== currentScope
-        || app.allRepos !== watchingAll || mode !== app.followSource || (mode === 'codex' && app.codexProject)) return
+        || app.scopeMode !== scopeMode || mode !== app.followSource || (mode === 'codex' && app.codexProject)) return
     if (watchingAll) app.scope = { ...app.scope!, source: result.context.source }
     else await run(() => refreshRepos(result))()
   } catch (_) {
@@ -107,7 +108,7 @@ function hotSave() {
   for (const id of SCROLLERS) scrolls[id] = document.getElementById(id)?.scrollTop || 0
   const d = app.diff
   sessionPrefs.setItem(HOT_KEY, JSON.stringify({
-    at: Date.now(), repo: app.repo, allRepos: app.allRepos, message: app.message, filter: app.filter,
+    at: Date.now(), repo: app.repo, scopeMode: app.scopeMode, message: app.message, filter: app.filter,
     generatedMessage: app.generatedMessage,
     open: [...app.openCommits.keys()], activeKey: app.activeKey, scrolls, pageY: scrollY,
     diff: d && !d.conflict && d.blame ? { kind: app.activeKey.split(':')[0], path: d.blame.path, blame: d.blame } : null,
@@ -123,7 +124,7 @@ async function hotRestore() {
   let s: any
   try { s = JSON.parse(raw) } catch (_) { return false }
   if (Date.now() - s.at > 60000) return false   // only right after a hot reload
-  app.allRepos = !!s.allRepos
+  app.scopeMode = s.scopeMode === 'project' && !app.plan ? 'follow' : s.scopeMode || 'follow'
   await refreshRepos()
   if (s.repo && app.repos.some(r => r.path === s.repo) && app.repo !== s.repo) { app.repo = s.repo; await load() }
   if (app.repo !== s.repo) return true

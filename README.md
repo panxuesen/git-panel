@@ -5,6 +5,7 @@
 ## 功能
 
 - 多仓库总览：全部检查更新、全部拉取、全部推送
+- 项目导入：粘贴 wiki 链接或发布文案，按前端 / 后端 / 所有筛选，列出本地对应仓库和需求名，并切换到各自的 release 分支
 - 更改列表、暂存 / 取消暂存 / 丢弃、提交、贮藏
 - 分支切换、编辑和删除本地/远端分支、拉取（快进或合并）、推送、远端设置。远端改名使用原子推送并更新本地跟踪设置，受默认分支及保护规则限制。
 - 提交图、回滚、检出指定提交
@@ -145,6 +146,7 @@ py -3 server.py --port 4368
 - **Git 提交身份**：使用已有设置，也可在页面设置仓库提交人。若需要全局配置，执行 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"`。
 - **远端仓库认证**：使用现有 SSH Key 或 HTTPS 凭据。若尚未配置，请通过 Git Credential Manager、SSH Key 或托管平台要求的访问令牌完成认证。
 - **AI 提交说明**：默认使用当前 Agent 的独立命令行请求（Codex、Claude Code 或 DeepSeek Harness headless），复用其配置与认证。Claude 桌面端使用第三方兼容网关时，会读取当前生效的网关及模型配置；官方模式或独立 Claude Code 则使用命令行已有认证与模型设置。Codex 沿用当前线程的模型及提供方和用户的 CLI 配置；DeepSeek Harness 沿用桌面端的模型、第三方提供方路由与共享凭据。Claude 第三方兼容网关使用同一模型的非流式请求生成提交说明。未识别到 Agent 或调用失败时会提示错误。也可在顶栏“API 配置”切换为自定义 API。推荐 [Groq GPT-OSS-120B，申请 API Key](https://console.groq.com/keys)。接口类型为 OpenAI 兼容，Base URL 为 `https://api.groq.com/openai/v1`，模型 ID 为 `openai/gpt-oss-120b`。在顶栏“API 配置”输入 Key，测试连接并保存。配置保存在用户目录 `~/.config/git-panel/ai.json`，生成时暂存的 Git diff 会发送给所选模型服务。也可配置其他 OpenAI 或 Anthropic 兼容服务。
+- **项目导入**：先在「查看全部仓库」中设置扫描范围，再在顶栏范围下拉中选「项目」，粘贴 wiki（Confluence）链接或含「前端服务 / 后端服务 / release分支」的文字。按目录名匹配本地仓库，匹配不到时使用远端地址中的仓库名；有未提交改动的仓库不会切换分支。wiki 需要登录时可填写用户名和密码，或只填个人访问令牌；读取成功后以明文保存在本机 `~/.config/git-panel/wiki.json`，仅发送给同一 wiki 地址。
 - **Claude Code 入口**：首次启动服务时，如果检测到 Claude Code 已安装，会自动注册 SessionStart 钩子，便于在桌面端打开 Git Panel。
 - **DeepSeek Harness（DSH）**：项目来源选「DeepSeek Harness」即可跟随当前 DSH 会话的项目；macOS 上保持「自动识别」并把 DSH 切到前台也会自动跟随。会话与项目从 `$DSH_HOME`（默认 `~/.dsh`）读取。服务启动时还会自动在已安装的 DSH profile 中启用随项目附带的联动插件，无需手动安装。
 

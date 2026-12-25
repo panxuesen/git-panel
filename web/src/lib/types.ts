@@ -43,8 +43,20 @@ export interface Snapshot extends Summary {
 export type Repo = Summary & Partial<Snapshot>
 export interface Scope {
   project: string | null; name?: string; source?: string; manual?: boolean
-  all?: boolean; scanRoots?: string[]; reason?: string; id?: string; session?: string
+  all?: boolean; plan?: PlanMatch; scanRoots?: string[]; reason?: string; id?: string; session?: string
 }
+// An imported release plan (项目), and what the scan matched it to.
+export type ServiceKind = 'frontend' | 'backend'
+export interface PlanGroup {
+  module: string; code: string; name: string; branch: string
+  services: { name: string; kind: ServiceKind }[]
+}
+export interface ProjectPlan { title: string; groups: PlanGroup[]; kind: 'all' | ServiceKind; input: string }
+export interface PlanRepo {
+  name: string; kinds: ServiceKind[]; branches: string[]; modules: string[]; codes: string[]; titles: string[]
+  switched?: boolean; error?: string
+}
+export interface PlanMatch { repos: Record<string, PlanRepo>; missing: string[] }
 export interface CommitFile { status: string; path: string; old: string; add: number | null; del: number | null }
 export interface CommitDetail {
   hash: string; author: string; email: string; date: string; committer: string; committed: string

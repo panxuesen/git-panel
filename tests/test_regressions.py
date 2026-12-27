@@ -9,11 +9,13 @@ import sqlite3
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.parse
 import zipfile
 from unittest.mock import patch
+from contextlib import contextmanager
 
 import server
 import setup_env
@@ -443,6 +445,106 @@ class GitOperations(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.op('write_file', path='../outside', revision=opened['revision'], content='new')
 
+    def test_large_file_save_through_http_and_cross_origin_access(self):
+        self.commit_file('original\n')
+        file = self.write('original\n', 'large.txt')
+        content = '中' * 100_000 + '\n'
+        revision = self.op('read_file', path=file.name)['revision']
+        with server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler) as httpd:
+            port = httpd.server_port
+            host = f'127.0.0.1:{port}'
+            same_origin = 'http://' + host
+            other_origin = 'http://127.0.0.1:53498'
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def request(data, origin):
+                    body = json.dumps(data)
+                    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=60)
+                    try:
+                        conn.request('POST', '/api', body, {
+                            'Content-Type': 'application/json', 'X-Local-Git-Panel': '1', 'Origin': origin,
+                        })
+                        response = conn.getresponse()
+                        return response.status, response.read()
+                    finally:
+                        conn.close()
+
+                repo = str(self.repo.resolve())
+                with patch.object(server, 'PORT', port, create=True), patch.object(server, 'REPOS', {repo}):
+                    status, body = request({'op': 'write_file', 'repo': repo, 'path': file.name,
+                                            'revision': revision, 'content': content}, same_origin)
+                    self.assertEqual(status, 200, body[:400])
+                    self.assertEqual(file.read_text(encoding='utf-8'), content)
+                    status, body = request({'op': 'blame', 'source': 'file', 'repo': repo, 'path': file.name,
+                                            'side': 'new', 'line': 1, 'content': content}, same_origin)
+                    self.assertEqual(status, 200, body[:400])
+                    self.assertEqual(request({'op': 'ai_config'}, other_origin)[0], 403)
+                    self.assertEqual(request({'op': 'version', 'extra': content}, same_origin)[0], 400)
+                    self.assertEqual(request({'op': 'version'}, same_origin)[0], 200)
+                    with patch.object(server, 'save_dsh_session') as save:
+                        self.assertEqual(request({'op': 'dsh_current', 'session': 'session-1234'}, other_origin)[0], 200)
+                        save.assert_called_once_with('session-1234')
+            finally:
+                httpd.shutdown()
+                thread.join(timeout=5)
+
+    def test_metadata_and_symlink_paths_are_protected(self):
+        file = self.write('keep\n', 'a.txt')
+        with self.assertRaisesRegex(ValueError, '无效的路径'):
+            server.repo_child(self.repo, '.GIT/config', for_write=True)
+        link = self.repo / 'link.txt'
+        try:
+            link.symlink_to(file)
+        except OSError as exc:
+            self.skipTest(f'无法创建符号链接：{exc}')
+        revision = self.op('read_file', path=file.name)['revision']
+        with self.assertRaisesRegex(ValueError, '符号链接'):
+            self.op('write_file', path=link.name, revision=revision, content='changed')
+        with self.assertRaisesRegex(ValueError, '符号链接'):
+            self.op('rename_entry', path=link.name, name='other.txt')
+        with patch.object(server, 'recycle_path') as recycle:
+            with self.assertRaisesRegex(ValueError, '符号链接'):
+                self.op('delete_entry', path=link.name)
+            recycle.assert_not_called()
+        self.assertEqual(file.read_text(encoding='utf-8'), 'keep\n')
+
+    def test_cross_repository_paste_locks_both_in_the_same_order(self):
+        repos = [str(self.repo.resolve()), str((self.root / 'other').resolve())]
+        held = []
+
+        @contextmanager
+        def lock(path):
+            held.append(path)
+            try:
+                yield
+            finally:
+                held.pop()
+
+        def paste(*args):
+            self.assertEqual(held, sorted(repos))
+
+        with patch.object(server, 'REPOS', set(repos)), patch.object(server, 'repo_lock', lock), \
+                patch.object(server, 'local_action', side_effect=paste):
+            for source, target in (repos, repos[::-1]):
+                server.action({'op': 'paste_entries', 'repo': target, 'sourceRepo': source})
+                self.assertEqual(held, [])
+
+    def test_failed_cut_preserves_destination(self):
+        file = self.write('keep', 'source/file.txt')
+        destination = self.repo / 'target'
+        destination.mkdir()
+
+        def failed_move(src, dst):
+            Path(dst).write_bytes(Path(src).read_bytes())
+            raise OSError('模拟磁盘错误')
+
+        with patch.object(server.shutil, 'move', side_effect=failed_move):
+            with self.assertRaisesRegex(ValueError, '请检查源文件和目标位置'):
+                self.op('paste_entries', target='target', sources=['source/file.txt'], cut=True)
+        self.assertEqual(file.read_text(), 'keep')
+        self.assertEqual((destination / file.name).read_text(), 'keep')
+
     def test_version_rollback_and_blame(self):
         first = self.commit_file('first\n')
         self.commit_file('second\n')
@@ -472,6 +574,15 @@ class GitOperations(unittest.TestCase):
         lock = json.loads((desktop / 'package-lock.json').read_text())
         self.assertEqual(lock['version'], '1.2.4')
         self.assertEqual(lock['packages']['']['version'], '1.2.4')
+
+    def test_bump_desktop_version_preserves_package_if_lockfile_invalid(self):
+        package = self.write('{"version": "1.2.3"}\n', 'desktop/package.json')
+        lockfile = self.write('invalid json', 'desktop/package-lock.json')
+        original = package.read_bytes()
+        with self.assertRaises(ValueError):
+            server.bump_version(str(self.repo))
+        self.assertEqual(package.read_bytes(), original)
+        self.assertEqual(lockfile.read_text(), 'invalid json')
 
 
 class DshProjects(unittest.TestCase):
@@ -1003,11 +1114,14 @@ class ProjectImport(unittest.TestCase):
         server.git(repo, 'switch', 'main')
         server.git(repo, 'branch', '-D', 'tmp')
         (repo / 'new.txt').write_text('untracked local')
+        (repo / 'a.txt').write_text('staged')
+        server.git(repo, 'add', 'a.txt')
         (repo / 'a.txt').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'new.txt'):
             server.switch_to_release(str(repo), ['release-2'])
         self.assertEqual(server.repo_summary(str(repo))['branch'], 'main')
         self.assertEqual((repo / 'a.txt').read_text(), 'changed')
+        self.assertEqual(server.git(repo, 'show', ':a.txt'), 'staged')
         self.assertEqual(server.stash_list(str(repo)), [])
 
     def test_kind_filter_missing_and_refresh_do_not_switch(self):

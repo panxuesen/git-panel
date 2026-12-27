@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
 
     return {
       apply(ctx) {
-        let sent = null
+        let sent = null, sending = false
         const selected = () => {
           try {
             const saved = JSON.parse(localStorage.getItem(KEY) || '{}')
@@ -23,15 +23,17 @@ window.__ModuleLoader__.load({
         }
         const report = () => {
           const session = selected()
-          if (!session || session === sent) return
+          if (!session || session === sent || sending) return
+          sending = true
           fetch(API, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Local-Git-Panel': '1' },
             body: JSON.stringify({ op: 'dsh_current', session }),
+            signal: AbortSignal.timeout(5000),
           }).then(response => {
             if (response.ok) sent = session
             else sent = null
-          }).catch(() => { sent = null })
+          }).catch(() => { sent = null }).finally(() => { sending = false })
         }
 
         ctx.effect(() => {

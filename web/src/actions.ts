@@ -295,23 +295,51 @@ export const createRepoEntry = run(async (repo: string, parent: string, kind: 'f
   return result as { path: string; kind: 'file' | 'dir'; name: string }
 })
 
+function fileDraftKeys(repo: string, path: string) {
+  const key = 'file:' + repo + ':' + path
+  return [...app.fileDrafts.keys()].filter(item => item === key || item.startsWith(key + '/'))
+}
+
+function validateDraftDestination(sourceRepo: string, source: string, repo: string, target: string) {
+  const sourceKeys = new Set(fileDraftKeys(sourceRepo, source))
+  if (fileDraftKeys(repo, target).some(key => !sourceKeys.has(key))) {
+    throw new Error('目标位置还有编辑中的文件，请先保存或取消编辑')
+  }
+}
+
+function moveFileDrafts(sourceRepo: string, source: string, repo: string, target: string) {
+  const from = 'file:' + sourceRepo + ':' + source
+  const to = 'file:' + repo + ':' + target
+  for (const key of fileDraftKeys(sourceRepo, source)) {
+    const draft = app.fileDrafts.get(key)!
+    app.fileDrafts.delete(key)
+    app.fileDrafts.set(to + key.slice(from.length), draft)
+  }
+}
+
 export const renameRepoEntry = run(async (repo: string, path: string, current: string) => {
   const values = await ask('重命名\n' + path, '保存', [{ label: '新名称', value: current }])
   if (!values) return
   const name = values[0]
   if (!name) { notice('请输入名称'); return }
   if (name === current) return
+  const target = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) + name : name
+  validateDraftDestination(repo, path, repo, target)
   const result = await call('rename_entry', { repo, path, name })
+  moveFileDrafts(repo, path, repo, result.path)
   if (result.snapshot) updateRepo(result.snapshot)
   notice('已重命名：' + result.path, true)
   return result as { path: string; oldPath: string }
 })
 
 export const deleteRepoEntry = run(async (repo: string, path: string, kind: 'file' | 'dir') => {
+  const draftKeys = fileDraftKeys(repo, path)
+  const hasUnsaved = draftKeys.some(key => { const draft = app.fileDrafts.get(key)!; return draft.content !== draft.original })
   const ok = await ask('删除' + (kind === 'dir' ? '文件夹' : '文件') + '？\n' + path
-    + '\n\n将移到废纸篓，可在废纸篓中恢复。', '移到废纸篓')
+    + '\n\n将移到废纸篓，可在废纸篓中恢复。' + (hasUnsaved ? '\n未保存的编辑内容将被丢弃。' : ''), '移到废纸篓')
   if (!ok) return
   const result = await call('delete_entry', { repo, path })
+  for (const key of draftKeys) app.fileDrafts.delete(key)
   if (result.snapshot) updateRepo(result.snapshot)
   notice('已移到废纸篓：' + path, true)
   return result as { path: string }
@@ -325,7 +353,16 @@ export function copyRepoEntry(repo: string, path: string, cut = false) {
 export const pasteRepoEntries = run(async (repo: string, target: string) => {
   const clip = app.fileClipboard
   if (!clip || !clip.paths.length) { notice('剪贴板为空'); return }
+  if (clip.cut) {
+    for (const source of clip.paths) {
+      const name = source.split('/').at(-1) || source
+      validateDraftDestination(clip.repo, source, repo, target ? target + '/' + name : name)
+    }
+  }
   const result = await call('paste_entries', { repo, sourceRepo: clip.repo, sources: clip.paths, target, cut: clip.cut })
+  if (clip.cut) {
+    clip.paths.forEach((source, index) => moveFileDrafts(clip.repo, source, repo, result.paths[index]))
+  }
   if (result.snapshot) updateRepo(result.snapshot)
   if (result.sourceSnapshot) updateRepo(result.sourceSnapshot)
   if (clip.cut) app.fileClipboard = null

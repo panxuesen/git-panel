@@ -14,7 +14,7 @@ import shlex
 import platform
 import sqlite3
 import struct
-from contextlib import closing
+from contextlib import closing, ExitStack
 from html.parser import HTMLParser
 import base64
 import subprocess
@@ -1050,22 +1050,30 @@ def untracked_patch(repo, path):
 
 
 MAX_FILE_VIEW = 2 * 1024 * 1024
+MAX_API_REQUEST = 200_000
+MAX_FILE_REQUEST = MAX_FILE_VIEW * 6 + MAX_API_REQUEST
 MAX_DIR_ENTRIES = 2000
 
 
-def repo_child(repo, value, *, allow_root=False):
+def repo_child(repo, value, *, allow_root=False, for_write=False):
     """Resolve a user-supplied repository-relative path without allowing escape or .git access."""
     if not isinstance(value, str) or '\x00' in value:
         raise ValueError('无效的路径')
     rel = Path(value)
-    if rel.is_absolute() or any(part in ('', '.', '..', '.git') for part in rel.parts):
+    if rel.is_absolute() or any(part.casefold() in ('', '.', '..', '.git') for part in rel.parts):
         if not (allow_root and value == ''):
             raise ValueError('无效的路径')
     base = Path(repo).resolve()
+    if for_write:
+        current = base
+        for part in rel.parts:
+            current /= part
+            if current.is_symlink():
+                raise ValueError('文件路径包含符号链接，请重新读取目录')
     full = (base / rel).resolve()
     if not is_within(full, base) or full == base and not allow_root:
         raise ValueError('无效的路径')
-    if any(os.path.normcase(part) == os.path.normcase('.git') for part in full.relative_to(base).parts):
+    if any(part.casefold() == '.git' for part in full.relative_to(base).parts):
         raise ValueError('无效的路径')
     return full
 
@@ -1101,7 +1109,7 @@ def list_repo_dir(repo, value):
         raise ValueError(f'目录项目超过 {MAX_DIR_ENTRIES} 个，无法展开')
     base = Path(repo).resolve()
     for child in children:
-        if child.name == '.git' or child.is_symlink():
+        if child.name.casefold() == '.git' or child.is_symlink():
             continue
         try:
             is_dir, is_file = child.is_dir(), child.is_file()
@@ -1159,7 +1167,7 @@ def entry_name(value):
 
 
 def create_entry(repo, data):
-    parent = repo_child(repo, data.get('path', ''), allow_root=True)
+    parent = repo_child(repo, data.get('path', ''), allow_root=True, for_write=True)
     if not parent.is_dir():
         raise ValueError('目标文件夹不存在或已变化')
     name = entry_name(data.get('name'))
@@ -1179,7 +1187,7 @@ def create_entry(repo, data):
 
 
 def rename_entry(repo, data):
-    source = repo_child(repo, data.get('path'))
+    source = repo_child(repo, data.get('path'), for_write=True)
     if not (source.exists() or source.is_symlink()):
         raise ValueError('文件或目录不存在或已变化')
     name = entry_name(data.get('name'))
@@ -1207,7 +1215,7 @@ def rename_entry(repo, data):
 
 
 def delete_entry(repo, data):
-    target = repo_child(repo, data.get('path'))
+    target = repo_child(repo, data.get('path'), for_write=True)
     if not (target.exists() or target.is_symlink()):
         raise ValueError('文件或目录不存在或已变化')
     root = Path(repo).resolve()
@@ -1217,7 +1225,7 @@ def delete_entry(repo, data):
 
 
 def paste_entries(repo, data):
-    target_dir = repo_child(repo, data.get('target', ''), allow_root=True)
+    target_dir = repo_child(repo, data.get('target', ''), allow_root=True, for_write=True)
     if not target_dir.is_dir():
         raise ValueError('目标文件夹不存在或已变化')
     source_repo = data.get('sourceRepo') or repo
@@ -1232,7 +1240,7 @@ def paste_entries(repo, data):
     root = Path(repo).resolve()
     pairs, seen = [], set()
     for value in sources:
-        src = repo_child(source_repo, value)
+        src = repo_child(source_repo, value, for_write=True)
         if not (src.exists() or src.is_symlink()):
             raise ValueError('源文件或目录不存在：' + value)
         dst = target_dir / src.name
@@ -1240,6 +1248,8 @@ def paste_entries(repo, data):
             raise ValueError('目标位置已存在同名项目：' + src.name)
         if src.is_dir() and is_within(target_dir, src):
             raise ValueError('不能把文件夹' + ('移动' if cut else '复制') + '到它自己里面：' + src.name)
+        if cut and any(is_within(src, previous) or is_within(previous, src) for previous, _ in pairs):
+            raise ValueError('不能同时移动文件夹和其中的文件')
         key = dst.name.casefold()
         if key in seen:
             raise ValueError('目标位置存在同名项目：' + src.name)
@@ -1254,7 +1264,11 @@ def paste_entries(repo, data):
                 shutil.copytree(src, dst, symlinks=True)
             else:
                 shutil.copy2(src, dst)
-        except (OSError, shutil.Error):
+        except (OSError, shutil.Error) as exc:
+            # A cross-device move may have copied part of the source before failing.
+            # Do not delete that destination: it may contain the only remaining copy.
+            if cut:
+                raise ValueError(f'移动 {src.name} 失败：{exc}，请检查源文件和目标位置') from exc
             if dst.is_dir() and not dst.is_symlink():
                 shutil.rmtree(dst, ignore_errors=True)
             elif dst.exists() or dst.is_symlink():
@@ -1305,8 +1319,8 @@ def encode_file_content(content, original):
 
 def save_repo_file(repo, data):
     path, revision, content = data.get('path'), data.get('revision'), data.get('content')
-    full = repo_child(repo, path)
-    if not full.is_file() or full != Path(repo).resolve() / Path(path):
+    full = repo_child(repo, path, for_write=True)
+    if not full.is_file():
         raise ValueError('文件不存在或已变化')
     if not isinstance(revision, str):
         raise ValueError('无效的文件版本')
@@ -2639,25 +2653,32 @@ def switch_to_release(repo, branches):
         ref = '' if branch else remote_ref()
         if not branch and not ref:
             raise ValueError(f'本地和远端都没有 {name}')
-        stashed = any(f['code'] != '??' for f in files)
-        if stashed:
+        stash_hash = None
+        if any(f['code'] != '??' for f in files):
             if not has_head(repo):
                 raise ValueError('有未提交的改动，请先提交或储藏')
+            previous = stash_list(repo)
             git_plain(repo, 'stash', 'push', '-m', f'git-panel 切换分支前自动储藏（{name}）', limit=120)
+            current = stash_list(repo)
+            if current and (not previous or current[0]['hash'] != previous[0]['hash']):
+                stash_hash = current[0]['hash']
         try:
             if branch:
-                local_action('checkout', repo, {'branch': name})
+                git(repo, 'switch', '--no-overwrite-ignore', '--no-guess', '--', name, limit=60)
             else:
                 # Not checkout_remote: a remote name may itself contain a slash.
                 git(repo, 'switch', '--no-overwrite-ignore', '--track', '-c', name, f'refs/remotes/{ref}', limit=60)
-        except (ValueError, OSError, subprocess.SubprocessError):
-            if stashed:
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            if stash_hash:
                 try:
-                    git_plain(repo, 'stash', 'pop', '--quiet')  # the switch failed: give the changes back
-                except (ValueError, OSError, subprocess.SubprocessError):
-                    pass
+                    entry = next((item for item in stash_list(repo) if item['hash'] == stash_hash), None)
+                    if entry is None:
+                        raise ValueError('找不到此次自动储藏')
+                    git_plain(repo, 'stash', 'pop', '--index', '--quiet', entry['ref'])
+                except (ValueError, OSError, subprocess.SubprocessError) as restore_error:
+                    raise ValueError(f'{exc}；自动恢复储藏失败（{stash_hash[:8]}）：{restore_error}') from exc
             raise
-    return {'switched': True, 'stashed': stashed}
+    return {'switched': True, 'stashed': bool(stash_hash)}
 
 
 def project_listing(context, plan, *, roots=None, refresh=False, switch=False, with_snapshot=False):
@@ -2797,6 +2818,15 @@ def action(data):
     # local branches take this repository's lock, and only for as long as they run.
     if op in NETWORK:
         return network_action(op, repo, data)
+    if op == 'paste_entries':
+        source_repo = data.get('sourceRepo') or repo
+        if not isinstance(source_repo, str) or (source_repo != repo and source_repo not in REPOS):
+            raise ValueError('源仓库不可用，请重新复制')
+        repos = sorted({os.path.normcase(str(Path(path).resolve())) for path in (repo, source_repo)})
+        with ExitStack() as stack:
+            for path in repos:
+                stack.enter_context(repo_lock(path))
+            return local_action(op, repo, data)
     if op in LOCAL_WRITES:
         with repo_lock(repo):
             return local_action(op, repo, data)
@@ -3560,15 +3590,25 @@ def bump_version(repo):
         new_text = replace_top_level_version(text, new)
         if json.loads(new_text).get('version') != new:
             raise ValueError('写入版本号失败，package.json 未改动')
-        write_atomic(package, new_text)
         lock = package.with_name('package-lock.json')
+        new_lock_text = None
         if relative_package == 'desktop/package.json' and lock.is_file():
-            lock_data = json.loads(lock.read_text(encoding='utf-8'))
+            lock_text = lock.read_text(encoding='utf-8')
+            lock_data = json.loads(lock_text)
+            if not isinstance(lock_data, dict) or not isinstance(lock_data.get('packages', {}), dict):
+                raise ValueError('package-lock.json 格式无效')
             lock_data['version'] = new
             root_package = lock_data.get('packages', {}).get('')
             if isinstance(root_package, dict):
                 root_package['version'] = new
-            write_atomic(lock, json.dumps(lock_data, ensure_ascii=False, indent=2) + '\n')
+            new_lock_text = json.dumps(lock_data, ensure_ascii=False, indent=2) + '\n'
+        write_atomic(package, new_text)
+        if new_lock_text is not None:
+            try:
+                write_atomic(lock, new_lock_text)
+            except OSError:
+                write_atomic(package, text)
+                raise
     result = snapshot(repo)
     result['bumped'] = {'from': current, 'to': new, 'latest': latest['version'],
                         'source': latest['branch'], 'checked': checked, 'file': relative_package}
@@ -4187,12 +4227,19 @@ class Handler(BaseHTTPRequestHandler):
             self.cors_origin = origin
         try:
             size = int(self.headers.get('Content-Length', 0))
-            if not 0 < size <= 200000:
+            if not 0 < size <= MAX_FILE_REQUEST:
                 raise ValueError('无效的请求大小')
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict) or not isinstance(data.get('op'), str):
                 raise ValueError('无效的请求格式')
-            if data.get('op') == 'version':
+            op = data['op']
+            if size > MAX_API_REQUEST and not (op == 'write_file' or (op == 'blame' and data.get('source') == 'file')):
+                raise ValueError('无效的请求大小')
+            # Foreign localhost origins are allowed solely for the DSH session report.
+            if origin and origin != 'http://' + self.headers['Host'] and op != 'dsh_current':
+                self.reply(403, b'Forbidden')
+                return
+            if op == 'version':
                 self.quiet = True
                 self.reply(200, json.dumps({'data': page_version()}, ensure_ascii=False).encode())
                 return

@@ -88,8 +88,10 @@ async function loadDir(repo: string, path: string) {
   const tree = treeFor(repo)
   if (tree.loading.has(path)) return
   tree.loading.add(path); tree.error.delete(path)
-  try { tree.entries.set(path, await listRepoDir(repo, path)); tree.loaded.add(path) }
-  catch (e) { tree.error.set(path, (e as Error).message) }
+  try {
+    const entries = await listRepoDir(repo, path)
+    if (tree.loading.has(path)) { tree.entries.set(path, entries); tree.loaded.add(path) }
+  } catch (e) { if (tree.loading.has(path)) tree.error.set(path, (e as Error).message) }
   finally { tree.loading.delete(path) }
 }
 async function viewFile(repo: string, path: string) {
@@ -133,9 +135,22 @@ function remapTree(repo: string, oldPath: string, newPath: string | null) {
   if (!tree) return
   remapSet(tree.open, oldPath, newPath)
   remapSet(tree.loaded, oldPath, newPath)
-  remapSet(tree.loading, oldPath, newPath)
+  // Pending reads still belong to the old paths. Do not leave the new path loading forever.
+  remapSet(tree.loading, oldPath, null)
+  if (newPath !== null) {
+    for (const [path, entries] of tree.entries) {
+      if (path === oldPath || path.startsWith(oldPath + '/')) {
+        tree.entries.set(path, entries.map(entry => ({ ...entry, path: newPath + entry.path.slice(oldPath.length) })))
+      }
+    }
+  }
   remapKeys(tree.entries, oldPath, newPath)
   remapKeys(tree.error, oldPath, newPath)
+  if (newPath !== null) {
+    for (const path of tree.open) {
+      if ((path === newPath || path.startsWith(newPath + '/')) && !tree.loaded.has(path)) void loadDir(repo, path)
+    }
+  }
 }
 async function reloadParent(repo: string, path: string) {
   const tree = trees.get(repo)
@@ -188,6 +203,7 @@ async function pasteEntry(repo: string, target: string) {
       const dest = target ? target + '/' + name : name
       if (clip.repo === repo) remapTree(repo, source, dest)
       else remapTree(clip.repo, source, null)
+      clearActiveFor(clip.repo, source)
       await reloadParent(clip.repo, source)
     }
   }

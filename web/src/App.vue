@@ -144,7 +144,7 @@ onMounted(() => {
 
 <template>
   <header>
-    <h1>Git 工作台</h1><span class="spacer"></span>
+    <h1><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="6" r="1.5"/><path d="M4 5v6M4 9c0-2 2-3 4-3h2.5"/></svg></span>Git 工作台</h1><span class="spacer"></span>
     <select id="follow-source" v-model="app.followSource" aria-label="项目来源" class="mini" :disabled="app.busy" @change="onFollowSource">
       <option value="auto">{{ followLabel() }}</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="dsh">DeepSeek Harness</option><option value="workbuddy">WorkBuddy</option>
     </select>
@@ -173,6 +173,7 @@ onMounted(() => {
     </button>
     <button v-if="app.scopeMode === 'project'" class="mini" :disabled="app.busy" @click="projectImport?.show()">导入项目</button>
     <button v-if="app.scopeMode === 'project' || app.scopeMode === 'all'" class="mini" :disabled="app.busy" @click="configureScan">设置扫描范围</button>
+    <span class="hdr-sep" aria-hidden="true"></span>
     <span id="layout-mode-control"></span>
     <ApiSettings />
     <button id="refresh" class="mini" :disabled="app.busy" @click="refresh">刷新</button>

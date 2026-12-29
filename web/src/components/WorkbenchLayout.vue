@@ -118,12 +118,13 @@ const columns = computed(() => !settings.value.automatic && settings.value.custo
   ? settings.value.custom.columns : defaults[mode.value])
 const layout = ref<HTMLElement>()
 const layoutWidth = ref(0)
-const screenHeight = ref(Math.max(1, window.innerHeight - 58))
-const gap = 8
+const screenHeight = ref(Math.max(1, window.innerHeight - 52))
+const gap = 6
 const count = computed(() => sideCount(mode.value, columns.value))
 const available = computed(() => Math.max(1, layoutWidth.value - gap * (count.value - 1)))
 
 function defaultWidths(): number[] {
+  if (count.value === 2) return [0.4, 0.6]
   if (count.value !== 3) return Array.from({ length: count.value }, () => 1 / count.value)
   const total = Math.max(1640, available.value)
   return [340 / total, 520 / total, 1 - 860 / total]
@@ -160,8 +161,8 @@ const hasBottom = computed(() => mode.value === 'double' && !!columns.value[coun
 const rowHeights = computed(() => hasBottom.value ? activeCustom.value?.rowHeights : undefined)
 const gridRows = computed(() => {
   if (!hasBottom.value) return undefined
-  const sizes = rowHeights.value || [2, 1]
-  return `minmax(0,${sizes[0]}fr) 8px minmax(0,${sizes[1]}fr)`
+  const sizes = rowHeights.value || [5, 2]
+  return `minmax(0,${sizes[0]}fr) 6px minmax(0,${sizes[1]}fr)`
 })
 const stackKey = (cards: Panel[]) => [...cards].sort().join('|')
 function stackSizing(cards: Panel[]) {
@@ -200,7 +201,7 @@ const ready = ref(false)
 let observer: ResizeObserver | undefined
 function measure() {
   if (layout.value) layoutWidth.value = layout.value.clientWidth
-  screenHeight.value = Math.max(1, window.innerHeight - 58)
+  screenHeight.value = Math.max(1, layout.value?.clientHeight || window.innerHeight - 52)
 }
 function onResize() {
   const previous = mode.value

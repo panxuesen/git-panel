@@ -5,8 +5,8 @@
    Each lane keeps one colour from where it starts to where it ends. */
 import type { Commit } from './types'
 
-export const LANE_COLORS = ['#5aa9ff', '#f5b82e', '#e5488b', '#3ccf91', '#b48cff', '#ff8a4c', '#4fd1e0', '#e3e35a']
-export const LANE_W = 14, ROW_H = 22, DOT_R = 3.6
+export const LANE_COLORS = ['#60a5fa', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb923c', '#22d3ee', '#a3e635']
+export const LANE_W = 14, ROW_H = 20, DOT_R = 3.3
 export const laneX = (i: number) => i * LANE_W + LANE_W / 2
 
 export interface Lane { hash: string; color: string; branch: string }
@@ -129,8 +129,8 @@ export function rowLines(g: GraphRow) {
 // The checked-out commit gets a larger hollow ring, merge commits a ring, others a filled dot.
 export function rowDot(g: GraphRow) {
   const base = { cx: laneX(g.col), cy: ROW_H / 2 }
-  if (g.head) return { ...base, r: DOT_R + 1.2, fill: '#111517', stroke: g.color, 'stroke-width': 2 }
-  if (g.merge) return { ...base, r: DOT_R + 0.6, fill: '#111517', stroke: g.color, 'stroke-width': 1.8 }
+  if (g.head) return { ...base, r: DOT_R + 1.2, fill: '#0d141b', stroke: g.color, 'stroke-width': 2 }
+  if (g.merge) return { ...base, r: DOT_R + 0.6, fill: '#0d141b', stroke: g.color, 'stroke-width': 1.8 }
   return { ...base, r: DOT_R, fill: g.color }
 }
 

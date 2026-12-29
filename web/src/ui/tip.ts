@@ -1,34 +1,47 @@
-/* Detail card for a commit in the graph: opened by clicking the commit description and
-   closed by clicking it again, clicking elsewhere, pressing Esc or scrolling. */
+/* Commit details appear after a short hover. The delayed close lets the pointer
+   reach the card and use its copy and GitHub actions. */
 import { markRaw, reactive } from 'vue'
 import type { CommitDetail } from '../lib/types'
 
 export const tip = reactive({
   info: null as CommitDetail | null,
   row: null as HTMLElement | null,
-  anchor: null as HTMLElement | null,
 })
 
-let tipToken = 0
+let tipTimer = 0, hideTimer = 0, tipToken = 0
 
-export async function toggleTip(row: HTMLElement, anchor: HTMLElement, load: () => Promise<CommitDetail>) {
-  if (tip.row === row && tip.info) { hideTip(); return }
+export function scheduleTip(row: HTMLElement, load: () => Promise<CommitDetail>) {
+  clearTimeout(hideTimer)
+  clearTimeout(tipTimer)
   const token = ++tipToken
-  tip.info = null
-  tip.row = null
-  tip.anchor = null
-  try {
-    const info = await load()
-    if (token !== tipToken || !row.isConnected || !anchor.isConnected) return
-    tip.row = markRaw(row)
-    tip.anchor = markRaw(anchor)
-    tip.info = info
-  } catch (_) { /* a stale click just shows nothing */ }
+  if (tip.row === row && tip.info) return
+  tipTimer = window.setTimeout(async () => {
+    tip.info = null
+    tip.row = null
+    try {
+      const info = await load()
+      if (token !== tipToken || !row.isConnected || !row.matches(':hover')) return
+      tip.row = markRaw(row)
+      tip.info = info
+    } catch (_) { /* a stale hover just shows nothing */ }
+  }, 350)
+}
+
+export function scheduleHide() {
+  ++tipToken
+  clearTimeout(tipTimer)
+  clearTimeout(hideTimer)
+  hideTimer = window.setTimeout(hideTip, 800)
+}
+
+export function keepTip() {
+  ++tipToken
+  clearTimeout(tipTimer)
+  clearTimeout(hideTimer)
 }
 
 export function hideTip() {
-  tipToken++
+  keepTip()
   tip.info = null
   tip.row = null
-  tip.anchor = null
 }

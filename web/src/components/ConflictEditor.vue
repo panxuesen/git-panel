@@ -85,7 +85,7 @@ const resolve = (choice: string, index: number) => conflictCall('conflict_resolv
         : '传入分支删除了这个文件，当前分支修改了它。下面是当前分支的内容：选择「保留文件」或「删除文件」。' }}</div>
       <div v-else-if="!v.blocks" class="cf-done">这个文件的冲突都已选择。检查无误后点「标记为已解决」，或在编辑器里继续修改后再标记。</div>
       <table class="diff cf-table">
-        <colgroup><col style="width:46px"><col></colgroup>
+        <colgroup><col style="width:40px"><col></colgroup>
         <tr v-for="(r, i) in rows" :key="i" :class="r.cls">
           <td v-if="r.block !== undefined" colspan="2">
             <button class="cf-act" title="这一处保留当前分支的内容" aria-label="这一处保留当前分支的内容" :disabled="app.busy" @click.stop="resolve('current', r.block)">采用当前更改</button><span class="cf-sep">|</span>

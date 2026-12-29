@@ -73,7 +73,7 @@ const left = computed(() => conflicts.value.length)
       <template v-if="s">
         <p v-if="s.truncated" class="empty">改动文件过多，只显示前 3000 个。</p>
         <template v-for="g in groups" :key="g.id">
-          <div class="group" role="button" tabindex="0" :aria-expanded="!app.collapsed.has(g.id)"
+          <div class="group" :data-kind="g.id" role="button" tabindex="0" :aria-expanded="!app.collapsed.has(g.id)"
                @click="toggleGroup(g.id)" @keydown.enter.space.prevent="toggleGroup(g.id)">
             <span class="caret">▾</span>{{ g.title }}<span class="count">{{ g.files.length }}</span>
             <span class="push row-actions" style="opacity:1">
@@ -127,7 +127,7 @@ const left = computed(() => conflicts.value.length)
                       @click.stop="mutate('stage', [f.path])">+</button>
             </span>
           </div>
-          <p v-if="!unstaged.length" class="empty">工作区没有改动</p>
+          <p v-if="!unstaged.length" class="empty empty-changes">工作区没有改动</p>
         </template>
       </template>
     </div>

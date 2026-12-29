@@ -73,7 +73,7 @@ async function submit(test: boolean) {
           </label>
         </template>
       </div>
-      <div v-if="status" class="ask-body" :style="{ color: error ? '#ff9292' : undefined }" role="status">{{ status }}</div>
+      <div v-if="status" class="ask-body" :style="{ color: error ? 'var(--red)' : undefined }" role="status">{{ status }}</div>
       <div class="ask-actions">
         <button type="button" :disabled="busy" @click="dialog?.close()">关闭</button>
         <button type="button" :disabled="busy || (config.mode === 'api' && (!config.model || !config.base_url))" @click="submit(true)">{{ busy ? '处理中…' : '测试连接' }}</button>
@@ -84,9 +84,9 @@ async function submit(test: boolean) {
 </template>
 
 <style scoped>
-.api-settings { border: 1px solid #3b4d53; border-radius: 10px; background: #182226; color: var(--text); padding: 16px 18px; width: min(460px, calc(100vw - 32px)); box-shadow: 0 18px 48px #000c; }
-.api-settings::backdrop { background: #0009; }
-.api-recommendation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 12px; padding: 9px 10px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; color: var(--muted); }
+.api-settings { border: 1px solid var(--line2); border-radius: 12px; background: linear-gradient(180deg, var(--panel-3), var(--panel-2)); color: var(--text); padding: 15px 17px 13px; width: min(460px, calc(100vw - 32px)); box-shadow: 0 24px 64px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.04); }
+.api-settings::backdrop { background: rgba(3,7,12,.68); backdrop-filter: blur(4px); }
+.api-recommendation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; padding: 8px 9px; border: 1px solid var(--line2); border-radius: 6px; background: var(--surface); font-size: 11.5px; color: var(--muted); }
 .api-recommendation a { color: var(--accent); white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
-.ask-field select { padding: 6px 8px; background: #12191c; color: var(--text); border: 1px solid var(--line2); border-radius: 6px; }
+.ask-field select { padding: 5px 22px 5px 7px; background-color: var(--surface); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; }
 </style>

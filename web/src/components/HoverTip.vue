@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { absolute, relative } from '../lib/format'
 import { notice } from '../store'
-import { hideTip, tip } from '../ui/tip'
+import { hideTip, keepTip, scheduleHide, tip } from '../ui/tip'
 
 const card = ref<HTMLElement>()
 const style = ref<Record<string, string>>({})
@@ -16,7 +16,7 @@ function copy() {
 }
 
 // Prefer unused space after or before the visible commit list. In a long list,
-// keep the selected row and three neighboring commits on either side uncovered.
+// keep the hovered row and three neighboring commits on either side uncovered.
 async function place() {
   const row = tip.row, el = card.value
   const history = row?.closest<HTMLElement>('#history')
@@ -66,16 +66,15 @@ async function place() {
 watch(() => [tip.info, tip.row], () => { if (tip.info) place(); else style.value = {} })
 function onResize() { if (tip.info) place() }
 function onScroll(event: Event) {
-  if (tip.info && !(event.target instanceof Node && card.value?.contains(event.target))) hideTip()
+  if (!(event.target instanceof Node && card.value?.contains(event.target))) hideTip()
 }
 function onDocClick(event: MouseEvent) {
-  if (!tip.info) return
   const target = event.target as Node
-  if (card.value?.contains(target) || tip.anchor?.contains(target)) return
+  if (card.value?.contains(target)) return
   hideTip()
 }
 function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && tip.info) hideTip()
+  if (event.key === 'Escape') hideTip()
 }
 onMounted(() => {
   window.addEventListener('resize', onResize)
@@ -92,7 +91,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="tip" ref="card" role="tooltip" :style="style">
+  <div id="tip" ref="card" role="tooltip" :style="style" @mouseenter="keepTip" @mouseleave="scheduleHide">
     <template v-if="info">
       <div class="t-head">
         <span class="t-author">{{ info.author }}</span>

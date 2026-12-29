@@ -163,6 +163,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
       <button id="branch-select" class="dd dd-branch" aria-haspopup="listbox" :aria-expanded="ddIsOpen('branch-select')" aria-label="切换分支"
               :title="'切换分支：' + (s?.branch || (s ? viewing : ''))" :disabled="busy || !s"
               @click.stop="toggleDropdown(branchDd, $event.currentTarget as HTMLElement)">
+        <svg class="dd-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="4" cy="3.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="6" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5v6M4 9c0-2 2-3 4-3h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="dd-label">{{ s ? s.branch || viewing : '' }}</span><span class="dd-caret" aria-hidden="true"></span>
       </button>
       <span id="b-up" class="b-up">{{ s?.upstream ? '→ ' + s.upstream : s?.branch ? '无跟踪分支' : '' }}</span>

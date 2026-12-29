@@ -162,23 +162,23 @@ defineExpose({ show })
 </template>
 
 <style scoped>
-.project-import{border:1px solid var(--line2);border-radius:10px;background:#182226;color:var(--text);padding:16px 18px 14px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 18px 48px #000c}
-.project-import::backdrop{background:#0009}
-textarea{resize:vertical;background:#12191c;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;font:12px/1.5 var(--mono);color:var(--text)}
-textarea:focus{outline:none;border-color:var(--accent)}
-.project-kinds{display:flex;gap:16px;border:0;margin:0;padding:0;font-size:12px}
-.project-kinds legend{padding:0;margin-bottom:4px;color:var(--muted)}
+.project-import{border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,var(--panel-3),var(--panel-2));color:var(--text);padding:15px 17px 13px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04)}
+.project-import::backdrop{background:rgba(3,7,12,.68);backdrop-filter:blur(4px)}
+textarea{resize:vertical;background:var(--surface);border:1px solid var(--line2);border-radius:6px;padding:5px 7px;font:11.5px/1.5 var(--mono);color:var(--text)}
+textarea:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 65%,var(--line2));box-shadow:var(--focus)}
+.project-kinds{display:flex;gap:14px;border:0;margin:0;padding:0;font-size:11.5px}
+.project-kinds legend{padding:0;margin-bottom:3px;color:var(--muted)}
 .project-kinds label{display:flex;align-items:center;gap:5px}
 .project-kinds input{margin:0;accent-color:var(--accent)}
-.project-auth{border:0;margin:0;padding:0;min-width:0;font-size:12px;color:var(--muted)}
-.project-auth legend{padding:0;margin-bottom:6px;color:var(--muted)}
-.project-auth-row{display:flex;align-items:center;gap:8px;margin-top:6px}
-.project-auth-ok{color:#7fd18b;overflow-wrap:anywhere;margin-top:6px}
+.project-auth{border:0;margin:0;padding:0;min-width:0;font-size:11.5px;color:var(--muted)}
+.project-auth legend{padding:0;margin-bottom:5px;color:var(--muted)}
+.project-auth-row{display:flex;align-items:center;gap:7px;margin-top:5px}
+.project-auth-ok{color:var(--green);overflow-wrap:anywhere;margin-top:5px}
 .project-auth-ok.pending{color:var(--muted)}
-.project-auth-tip{font-size:11.5px}
-.project-password{margin-top:8px}
+.project-auth-tip{font-size:10.5px}
+.project-password{margin-top:7px}
 .project-password summary{cursor:pointer}
-.project-password .ask-fields{margin-top:8px}
-.project-roots{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-.project-error{color:#ff9292}
+.project-password .ask-fields{margin-top:7px}
+.project-roots{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted)}
+.project-error{color:var(--red)}
 </style>

@@ -7,7 +7,7 @@ import { LANE_W, laneX, layoutGraph, moreRefsTitle, refItems, rowDot, rowLines, 
 import type { Commit } from '../lib/types'
 import { app, graphBranch } from '../store'
 import { usePanel } from '../ui/panel'
-import { hideTip, toggleTip } from '../ui/tip'
+import { hideTip, scheduleHide, scheduleTip } from '../ui/tip'
 import FilePath from './FilePath.vue'
 
 const { open, toggle } = usePanel('graph')
@@ -26,6 +26,7 @@ const width = computed(() => {
 })
 const detached = computed(() => !!app.state && !app.state.branch)
 const refsOf = (g: GraphRow) => refItems(g.commit.refs, app.state?.remotes || [])
+const showBranch = (g: GraphRow) => !refsOf(g).some(it => it.name === g.branch)
 
 const CLOUD = 'M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0 0 4.5 12Z'
 const TAG = 'M2 3.5v4l6 6 5.5-5.5-6-6H3.5ZM5 5.2a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Z'
@@ -37,11 +38,12 @@ function rollbackTitle(c: Commit) {
   return isHeadCommit(c) ? '当前就在这个提交，无需回滚' : detached.value ? '正在查看旧版本，请先回到分支再回滚'
     : '回滚（git restore --source ' + c.short + ' --worktree -- .）：把工作区代码恢复到此版本，多出来的改动会成为待提交的变更'
 }
-function onTitleClick(event: Event, hash: string) {
-  event.stopPropagation()
-  const anchor = event.currentTarget as HTMLElement
-  const row = anchor.closest('.graph-row') as HTMLElement | null
-  if (row) void toggleTip(row, anchor, () => detail(hash))
+function onEnter(event: MouseEvent, hash: string) {
+  scheduleTip(event.currentTarget as HTMLElement, () => detail(hash))
+}
+function onCommitClick(hash: string) {
+  hideTip()
+  toggleCommit(hash)
 }
 
 // Indent each expanded file list to the left edge of its commit's title, so files never sit
@@ -58,7 +60,8 @@ function alignCommitFiles() {
 watch(() => [app.openCommits.size, layout.value, open.value], () => nextTick(alignCommitFiles))
 const offDragEnd = onColDragEnd(alignCommitFiles)
 onMounted(alignCommitFiles)
-onBeforeUnmount(offDragEnd)
+watch(() => [app.repo, open.value], hideTip)
+onBeforeUnmount(() => { offDragEnd(); hideTip() })
 defineExpose({ alignCommitFiles })
 </script>
 
@@ -67,13 +70,15 @@ defineExpose({ alignCommitFiles })
     <div class="head">
       <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>提交图</button>
-      <small class="push hint-text">点击提交展开文件，点击描述看详情</small>
+      <span id="graph-count" class="count">{{ layout.length || '' }}</span>
+      <small class="push hint-text">点击提交展开文件，悬停看详情</small>
     </div>
     <div id="history" ref="box" class="scroll" aria-label="提交图" @scroll="hideTip">
       <p v-if="app.state && !layout.length" class="empty">暂无提交</p>
       <template v-for="g in layout" :key="g.commit.hash">
         <div class="graph-row" :class="{ open: app.openCommits.has(g.commit.hash), viewing: detached && isHeadCommit(g.commit) }"
-             tabindex="0" :data-hash="g.commit.hash" @click="toggleCommit(g.commit.hash)" @keydown.enter="toggleCommit(g.commit.hash)">
+             tabindex="0" :data-hash="g.commit.hash" @click="onCommitClick(g.commit.hash)" @keydown.enter.self.prevent="onCommitClick(g.commit.hash)"
+             @mouseenter="onEnter($event, g.commit.hash)" @mouseleave="scheduleHide">
           <span class="graph-rail" :style="{ width: width + 'px' }">
             <svg class="graph-svg" :width="width" :height="ROW_H" :viewBox="`0 0 ${width} ${ROW_H}`" aria-hidden="true">
               <path v-for="(l, i) in rowLines(g)" :key="i" :d="l.d" :stroke="l.color" stroke-width="1.6" fill="none" stroke-linecap="round" />
@@ -82,10 +87,7 @@ defineExpose({ alignCommitFiles })
           </span>
           <span v-if="detached && isHeadCommit(g.commit)" class="ref ref-current ref-viewing">查看中</span>
           <span class="g-title-cell">
-            <span class="g-title" role="button" tabindex="0" title="点击查看提交详情"
-                  @click="onTitleClick($event, g.commit.hash)"
-                  @keydown.enter.prevent.stop="onTitleClick($event, g.commit.hash)"
-                  @keydown.space.prevent.stop="onTitleClick($event, g.commit.hash)">{{ g.commit.title }}</span>
+            <span class="g-title">{{ g.commit.title }}</span>
             <span class="g-actions">
               <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
                       :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
@@ -106,7 +108,7 @@ defineExpose({ alignCommitFiles })
             </span>
             <span v-if="refsOf(g).length > 2" class="ref ref-more" :title="moreRefsTitle(refsOf(g).slice(2))">+{{ refsOf(g).length - 2 }}</span>
           </span>
-          <span class="g-branch" :style="{ '--lane': g.color }" :title="g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支'">{{ g.branch || '—' }}</span>
+          <span v-if="showBranch(g)" class="g-branch" :style="{ '--lane': g.color }" :title="g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支'">{{ g.branch || '—' }}</span>
           <span class="g-author">{{ g.commit.author }}</span>
           <span class="g-date" :title="g.commit.date">{{ graphDate(g.commit.date) }}</span>
         </div>

@@ -9,6 +9,6 @@ const icon = computed(() => fileIcon(props.name, props.kind, props.open))
 
 <template>
   <span class="file-type-icon" :class="{ open: kind === 'dir' && open }" aria-hidden="true">
-    <Icon :icon="icon" width="17" height="17" />
+    <Icon :icon="icon" width="16" height="16" />
   </span>
 </template>

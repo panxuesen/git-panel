@@ -12,7 +12,7 @@ const tr = (cells: string, old?: number, neu?: number, cls = '') =>
 const cols = (spec: string[]) => '<colgroup>' + spec.map(w => (w ? `<col style="width:${w}">` : '<col>')).join('') + '</colgroup>'
 
 export function splitTable(hunks: Hunk[], P: Painter) {
-  const out = [cols(['46px', '', '46px', ''])]
+  const out = [cols(['40px', '', '40px', ''])]
   for (const h of hunks) {
     out.push(`<tr class="hunk"><td colspan="4">${escHtml(h.header)}</td></tr>`)
     let o = h.oldN, n = h.newN, i = 0
@@ -39,7 +39,7 @@ export function splitTable(hunks: Hunk[], P: Painter) {
 }
 
 export function unifiedTable(hunks: Hunk[], P: Painter) {
-  const out = [cols(['46px', '46px', ''])]
+  const out = [cols(['40px', '40px', ''])]
   for (const h of hunks) {
     out.push(`<tr class="hunk"><td colspan="3">${escHtml(h.header)}</td></tr>`)
     let o = h.oldN, n = h.newN

@@ -115,22 +115,23 @@ defineExpose({ show })
 </template>
 
 <style scoped>
-.scan-dialog{border:1px solid var(--line2);border-radius:10px;background:#182226;color:var(--text);padding:16px 18px 14px;width:min(580px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 18px 48px #000c}
-.scan-dialog::backdrop{background:#0009}
-.scan-status{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-top:8px;border-radius:6px;background:var(--hover);color:var(--accent);font-size:12px;overflow-wrap:anywhere}
-.scan-spinner{display:inline-block;flex:none;width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gp-spin .7s linear infinite}
-.scan-initial-loading{height:100%;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted)}
-.scan-locations{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0 8px}
-.scan-path,.scan-folder,.scan-selected-item,.scan-selection-head{display:flex;align-items:center;gap:8px}
-.scan-path span,.scan-selected-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--mono)}
-.scan-filter{width:100%;margin:8px 0;padding:6px 8px}
-.scan-folder-list,.scan-selected{border:1px solid var(--line2);border-radius:6px;overflow:auto;background:var(--bg)}
+.scan-dialog{border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,var(--panel-3),var(--panel-2));color:var(--text);padding:15px 17px 13px;width:min(580px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04)}
+.scan-dialog::backdrop{background:rgba(3,7,12,.68);backdrop-filter:blur(4px)}
+.scan-status{display:flex;align-items:center;gap:7px;padding:7px 9px;margin-top:7px;border-radius:6px;background:var(--hover);color:var(--accent);font-size:11.5px;overflow-wrap:anywhere}
+.scan-spinner{display:inline-block;flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gp-spin .7s linear infinite}
+.scan-initial-loading{height:100%;display:flex;align-items:center;justify-content:center;gap:9px;color:var(--muted)}
+.scan-locations{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0 7px}
+.scan-path,.scan-folder,.scan-selected-item,.scan-selection-head{display:flex;align-items:center;gap:7px}
+.scan-path span,.scan-selected-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px var(--mono)}
+.scan-filter{width:100%;margin:7px 0;padding:5px 7px;background:var(--surface);border:1px solid var(--line2);border-radius:6px;color:var(--text);box-shadow:inset 0 1px 2px rgba(0,0,0,.35)}
+.scan-filter:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 65%,var(--line2));box-shadow:var(--focus)}
+.scan-folder-list,.scan-selected{border:1px solid var(--line2);border-radius:6px;overflow:auto;background:var(--surface)}
 .scan-folder-list{height:min(240px,30vh)}
 .scan-selected{max-height:110px}
-.scan-folder{padding:3px 8px}
-.scan-folder button{display:flex;align-items:center;justify-content:space-between;flex:1;min-width:0;background:transparent;border:0;text-align:left;padding:3px 5px}
+.scan-folder{padding:2px 7px}
+.scan-folder button{display:flex;align-items:center;justify-content:space-between;flex:1;min-width:0;background:transparent;border:0;text-align:left;padding:2px 5px;box-shadow:none}
 .scan-folder:hover{background:var(--hover)}
-.scan-selection-head{justify-content:space-between;margin:12px 0 6px}
-.scan-selected-item{padding:4px 8px}
-.scan-empty{padding:8px;color:var(--muted);font-size:12px}
+.scan-selection-head{justify-content:space-between;margin:10px 0 5px}
+.scan-selected-item{padding:3px 7px}
+.scan-empty{padding:7px;color:var(--muted);font-size:11.5px}
 </style>

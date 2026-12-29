@@ -24,7 +24,7 @@ const emit = defineEmits<{
   <div class="tree-level" role="group">
     <template v-for="entry in entries" :key="entry.path">
       <button class="tree-item" :class="{ active: activeKey === 'file:' + repo + ':' + entry.path, ignored: entry.ignored }"
-              :style="{ paddingLeft: (depth * 14 + 6) + 'px' }"
+              :style="{ paddingLeft: (depth * 12 + 4) + 'px' }"
               :aria-expanded="entry.kind === 'dir' ? open.has(entry.path) : undefined"
               :title="entry.path + (entry.ignored ? '\n已被 Git 忽略' : '')"
               @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)"
@@ -35,7 +35,7 @@ const emit = defineEmits<{
         <span v-if="loading.has(entry.path)" class="tree-loading">读取中…</span>
       </button>
       <template v-if="entry.kind === 'dir' && open.has(entry.path)">
-        <div v-if="errors.get(entry.path)" class="tree-message" :style="{ paddingLeft: ((depth + 1) * 14 + 6) + 'px' }">{{ errors.get(entry.path) }}</div>
+        <div v-if="errors.get(entry.path)" class="tree-message" :style="{ paddingLeft: ((depth + 1) * 12 + 4) + 'px' }">{{ errors.get(entry.path) }}</div>
         <RepoTree v-else :repo="repo" :parent="entry.path" :depth="depth + 1" :entries="children(repo, entry.path)"
                   :open="open" :loading="loading" :errors="errors" :children="children" :active-key="activeKey"
                   @toggle="(r, p) => emit('toggle', r, p)" @file="(r, p) => emit('file', r, p)"

@@ -220,7 +220,7 @@ const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') { clearEditorBlame
 /* ---------- overview ruler (缩略滚动) ----------
    Markers for every added/removed row across the whole diff, plus a thumb for the visible area.
    In split view deletions sit on the left half and additions on the right half, like VS Code. */
-const MAP_COLORS: Record<string, string> = { del: '#c9545a', add: '#4caf62', hunk: '#4a6f9a', ours: '#4caf62', theirs: '#4a8fd9' }
+const MAP_COLORS: Record<string, string> = { del: '#fb7185', add: '#4ade80', hunk: '#818cf8', ours: '#4ade80', theirs: '#60a5fa' }
 let marks: { top: number; height: number; kind: string; side: string }[] = []
 function collectMarks() {
   const v = view.value!, table = v.querySelector('table.diff') as HTMLTableElement | null
@@ -354,7 +354,13 @@ defineExpose({ redrawSoon })
     </div>
     <div id="diff-box" :class="{ 'has-map': hasTable }">
       <div id="diff-view" ref="view" class="scroll" @click="onClick" @scroll.passive="placeThumb(); hideBlame()">
-        <div v-if="body.kind === 'empty'" class="placeholder">{{ body.text }}</div>
+        <div v-if="body.kind === 'empty'" class="placeholder" :class="{ 'placeholder-empty': !d }">
+          <template v-if="!d">
+            <span class="placeholder-title">选择一个文件查看差异</span>
+            <span class="placeholder-sub">点击左侧文件或展开提交，点击代码行查看 blame</span>
+          </template>
+          <template v-else>{{ body.text }}</template>
+        </div>
         <ConflictEditor v-else-if="body.kind === 'conflict'" :v="d!.conflict!" />
         <div v-else-if="body.kind === 'editor' && draft" class="file-editor">
           <span v-show="editorBlame" ref="editorAnchor" class="blame file-editor-anchor" :class="{ pending: editorBlame?.uncommitted }"

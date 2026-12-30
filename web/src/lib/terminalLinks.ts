@@ -20,7 +20,7 @@ function readLogicalLine(terminal: Terminal, bufferLineNumber: number): { text: 
   const buffer = terminal.buffer.active
   if (bufferLineNumber < 0 || bufferLineNumber >= buffer.length) return null
   let startRow = bufferLineNumber
-  while (startRow > 0 && buffer.getLine(startRow - 1)?.isWrapped) startRow--
+  while (startRow > 0 && buffer.getLine(startRow)?.isWrapped) startRow--
   const chars: string[] = []
   const cells: CellPosition[] = []
   for (let row = startRow; row < buffer.length; row++) {

@@ -138,7 +138,6 @@ async function create(repo = currentRepo.value, directory = '', command = '') {
   finally { spawning.value = false; ++revision }
 }
 async function closeSession(s: Session) {
-  if (!s.exited && !await ask('关闭终端？\n终端中的前台进程将被终止。' + '\n' + s.cwd, '关闭终端')) return
   ++revision
   try { await api('terminal_close', { id: s.id }); remove(s.id) }
   catch (e) { error.value = (e as Error).message }

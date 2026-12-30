@@ -638,7 +638,7 @@ section[data-collapsed] .hint-text{display:none}
 .terminal-dot.exited{background:var(--muted)}
 .terminal-live{color:var(--green);white-space:nowrap}
 .terminal-commands{display:flex;align-items:center;gap:3px;min-width:0}
-.terminal-commands select{font-size:10.5px;max-width:115px;padding-top:2px;padding-bottom:2px}
+.terminal-commands select{font-size:10.5px;max-width:150px;padding-top:2px;padding-bottom:2px}
 .terminal-meta{display:flex;flex:none;align-items:center;gap:6px;color:var(--muted);font:10px var(--mono);padding:2px 0 5px;min-width:0}
 .terminal-meta>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .terminal-error{color:var(--red);font-size:11px;padding:3px 0}

@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 import { app, call } from '../store'
 import { baseName } from '../lib/format'
 import { TerminalLinkProvider } from '../lib/terminalLinks'
+import { CommandTracker, forgetCommand, recentOptions, rememberCommand } from '../lib/recentCommands'
 import { prefs, readJson } from '../lib/storage'
 import { ask } from '../ui/ask'
 import { usePanel } from '../ui/panel'
@@ -32,10 +33,32 @@ const host = ref<HTMLElement>()
 const viewports = new Map<string, HTMLElement>()
 const views = new Map<string, { terminal: Terminal; fit: FitAddon; input: Promise<unknown> }>()
 const commands = reactive(readJson<Record<string, Command[]>>('gp-terminal-commands', {}))
+const recent = reactive<Record<string, string[]>>(readJson('gp-terminal-recent', {}))
+const trackers = new Map<string, CommandTracker>()
 const commandRepo = computed(() => active.value?.repo || currentRepo.value)
-const commandList = computed(() => commands[commandRepo.value] || [])
+const savedCommands = computed(() => commands[commandRepo.value] || [])
+const recentCommands = computed(() => recent[commandRepo.value] || [])
+const recentChoices = computed(() => recentOptions(savedCommands.value, recentCommands.value))
 const commandIndex = ref('')
 watch(commandRepo, () => { commandIndex.value = '' })
+watch(recentCommands, () => { if (commandIndex.value.startsWith('r:')) commandIndex.value = '' })
+function selectedCommand() {
+  const [kind, raw] = commandIndex.value.split(':')
+  const index = Number(raw)
+  if (kind === 's') {
+    const item = savedCommands.value[index]
+    return item ? { kind: 's' as const, index, name: item.name, command: item.command } : null
+  }
+  if (kind === 'r') {
+    const command = recentCommands.value[index]
+    return command ? { kind: 'r' as const, index, command } : null
+  }
+  return null
+}
+const selectedKind = computed(() => selectedCommand()?.kind || '')
+function remember(repo: string, command: string) {
+  if (rememberCommand(recent, repo, command)) prefs.setItem('gp-terminal-recent', JSON.stringify(recent))
+}
 let pollTimer = 0, stopped = false, revision = 0, resizeTimer = 0
 let observer: ResizeObserver | undefined
 const api = <T = any>(op: string, args: Record<string, unknown> = {}) => call<T>(op, { owner, ...args })
@@ -72,7 +95,12 @@ function makeView(s: Snapshot) {
   terminal.loadAddon(fit)
   terminal.registerLinkProvider(new TerminalLinkProvider(terminal))
   views.set(s.id, { terminal, fit, input: Promise.resolve() })
-  terminal.onData(text => queueInput(s.id, text))
+  const tracker = new CommandTracker()
+  trackers.set(s.id, tracker)
+  terminal.onData(text => {
+    for (const command of tracker.feed(text)) remember(s.repo, command)
+    queueInput(s.id, text)
+  })
   return terminal
 }
 function setViewport(id: string, element: unknown) {
@@ -105,6 +133,7 @@ function remove(id: string) {
   views.get(id)?.terminal.dispose()
   views.delete(id)
   viewports.delete(id)
+  trackers.delete(id)
   sessions.splice(index, 1)
   if (activeId.value === id) activeId.value = sessions[Math.max(0, index - 1)]?.id || ''
 }
@@ -133,7 +162,10 @@ async function create(repo = currentRepo.value, directory = '', command = '') {
     const s = await api<Snapshot>('terminal_open', { repo, directory, rows: 24, cols: 80 })
     receive(s)
     select(s.id)
-    if (command) queueInput(s.id, command + '\r')
+    if (command) {
+      remember(repo, command)
+      queueInput(s.id, command + '\r')
+    }
   } catch (e) { error.value = (e as Error).message }
   finally { spawning.value = false; ++revision }
 }
@@ -171,28 +203,37 @@ watch(() => terminalRequest.seq, () => {
 async function editCommand() {
   const repo = commandRepo.value
   if (!repo) return
-  const index = commandIndex.value === '' ? -1 : Number(commandIndex.value)
-  const current = commandList.value[index]
-  const result = await ask(current ? '编辑常用命令' : '添加常用命令', '保存', [
-    { label: '名称', value: current?.name || '', placeholder: '例如 启动项目' },
-    { label: '命令', value: current?.command || '', placeholder: '例如 npm run dev' },
+  const selected = selectedCommand()
+  const saved = selected?.kind === 's' ? selected : null
+  const result = await ask(saved ? '编辑常用命令' : '添加常用命令', '保存', [
+    { label: '名称', value: saved?.name || '', placeholder: '例如 启动项目' },
+    { label: '命令', value: saved?.command || selected?.command || '', placeholder: '例如 npm run dev' },
   ])
   if (!result || !result[0] || !result[1]) return
   const list = commands[repo] ||= []
-  if (index < 0) list.push({ name: result[0], command: result[1] })
-  else list.splice(index, 1, { name: result[0], command: result[1] })
-  commandIndex.value = String(index < 0 ? list.length - 1 : index)
+  const index = saved ? saved.index : list.length
+  if (saved) list.splice(index, 1, { name: result[0], command: result[1] })
+  else list.push({ name: result[0], command: result[1] })
+  commandIndex.value = 's:' + index
   prefs.setItem('gp-terminal-commands', JSON.stringify(commands))
 }
 function deleteCommand() {
-  if (commandIndex.value === '') return
-  commands[commandRepo.value]?.splice(Number(commandIndex.value), 1)
+  const repo = commandRepo.value
+  const selected = selectedCommand()
+  if (!selected) return
+  if (selected.kind === 's') {
+    commands[repo]?.splice(selected.index, 1)
+    prefs.setItem('gp-terminal-commands', JSON.stringify(commands))
+  } else if (forgetCommand(recent, repo, selected.command)) {
+    prefs.setItem('gp-terminal-recent', JSON.stringify(recent))
+  }
   commandIndex.value = ''
-  prefs.setItem('gp-terminal-commands', JSON.stringify(commands))
 }
 function runCommand() {
-  const command = commandList.value[Number(commandIndex.value)]
-  if (commandIndex.value !== '' && command) void create(commandRepo.value, '', command.command)
+  const selected = selectedCommand()
+  if (!selected) return
+  commandIndex.value = ''
+  void create(commandRepo.value, '', selected.command)
 }
 onMounted(() => {
   observer = new ResizeObserver(scheduleFit)
@@ -227,10 +268,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-if="commandRepo" class="terminal-commands">
-        <select v-model="commandIndex" aria-label="常用命令" title="在新会话中执行此仓库的常用命令"><option value="">常用命令</option><option v-for="(c, i) in commandList" :key="i" :value="String(i)">{{ c.name }}</option></select>
+        <select v-model="commandIndex" aria-label="常用命令" title="在新会话中执行此仓库的最近使用或已保存命令">
+          <option value="">常用命令</option>
+          <optgroup v-if="recentChoices.length" label="最近使用">
+            <option v-for="item in recentChoices" :key="'r' + item.index" :value="'r:' + item.index">{{ item.command }}</option>
+          </optgroup>
+          <optgroup v-if="savedCommands.length" label="已保存">
+            <option v-for="(c, i) in savedCommands" :key="'s' + i" :value="'s:' + i">{{ c.name }}</option>
+          </optgroup>
+        </select>
         <button class="mini" :disabled="commandIndex === '' || spawning" @click="runCommand">运行</button>
-        <button class="mini" title="添加或编辑常用命令" @click="editCommand">{{ commandIndex === '' ? '+' : '编辑' }}</button>
-        <button v-if="commandIndex !== ''" class="mini" title="删除常用命令" @click="deleteCommand">×</button>
+        <button class="mini" :title="selectedKind === 's' ? '编辑常用命令' : selectedKind === 'r' ? '保存为常用命令' : '添加常用命令'" @click="editCommand">{{ commandIndex === '' ? '+' : selectedKind === 'r' ? '保存' : '编辑' }}</button>
+        <button v-if="commandIndex !== ''" class="mini" :title="selectedKind === 'r' ? '从最近使用中移除' : '删除常用命令'" @click="deleteCommand">×</button>
       </div>
     </div>
     <div v-if="active" class="terminal-meta"><span :title="'启动目录：' + active.cwd">{{ active.cwd }}</span><span :class="{ 'terminal-live': !active.exited }">{{ active.exited ? '已退出' + (active.code === null ? '' : ' (' + active.code + ')') : '已连接' }}</span><button class="mini" :disabled="active.exited" title="发送 Ctrl+C" @click="queueInput(active.id, '\x03')">中断</button></div>

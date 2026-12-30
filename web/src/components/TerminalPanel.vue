@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { app, call } from '../store'
 import { baseName } from '../lib/format'
+import { TerminalLinkProvider } from '../lib/terminalLinks'
 import { prefs, readJson } from '../lib/storage'
 import { ask } from '../ui/ask'
 import { usePanel } from '../ui/panel'
@@ -69,6 +70,7 @@ function makeView(s: Snapshot) {
     theme: { background: '#0b1118', foreground: '#e8eef5', cursor: '#5eead4', selectionBackground: '#315260' } })
   const fit = new FitAddon()
   terminal.loadAddon(fit)
+  terminal.registerLinkProvider(new TerminalLinkProvider(terminal))
   views.set(s.id, { terminal, fit, input: Promise.resolve() })
   terminal.onData(text => queueInput(s.id, text))
   return terminal

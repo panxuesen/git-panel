@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@iconify/vue": "^5.0.6",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "vue": "^3.5.47"
   },
   "devDependencies": {

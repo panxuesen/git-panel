@@ -121,6 +121,7 @@ section[data-panel="commit"]{--panel-accent:#818cf8}
 section[data-panel="changes"]{--panel-accent:#fbbf24}
 section[data-panel="graph"]{--panel-accent:#60a5fa}
 section[data-panel="diff"]{--panel-accent:#c084fc}
+section[data-panel="terminal"]{--panel-accent:#4ade80}
 .head{display:flex;align-items:center;gap:5px;margin-bottom:4px;padding-bottom:4px;min-height:20px;flex:none;border-bottom:1px solid var(--line)}
 .head .push{margin-left:auto}
 .count{font:600 10px/16px var(--mono);color:var(--muted);background:var(--panel-3);border:1px solid var(--line);border-radius:999px;padding:0 5px;min-width:16px;text-align:center;font-variant-numeric:tabular-nums}
@@ -526,8 +527,8 @@ body{min-height:0}
 .layout--triple{flex:1;min-height:0;align-items:stretch}
 .layout--triple .workspace-column:not(.column-hidden){height:100%;overflow:auto}
 .workspace-column.column-hidden{height:0}
-.workspace-column:not(.full-width) .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"]){flex:1 1 0;min-height:112px}
-.layout--single:not(.multiple-columns) .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"]){flex-basis:auto}
+.workspace-column:not(.full-width) .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"],[data-card="terminal"]){flex:1 1 0;min-height:112px}
+.layout--single:not(.multiple-columns) .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"],[data-card="terminal"]){flex-basis:auto}
 .workspace-column:not(.full-width) .panel-slot:has(>section[data-collapsed]){flex:none;min-height:0}
 .workspace-column:not(.full-width) .panel-slot[data-card="changes"]{flex:0 1 auto;max-height:45%}
 .workspace-column:not(.full-width) :is(#repo-list,#history,#diff-view){max-height:none;flex:1}
@@ -541,7 +542,7 @@ body{min-height:0}
    The divider remains present even when an adjacent card has reached zero height. */
 .workspace-column.resized-stack,.workspace-column.resized-row{overflow:auto}
 /* A manually sized spanning row gives its expanded cards the new available height. */
-.workspace-column.full-width.resized-row .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"],[data-card="changes"]):not(.resized-card,:has(>section[data-collapsed])){flex:1 1 0;min-height:0}
+.workspace-column.full-width.resized-row .panel-slot:is([data-card="repo"],[data-card="graph"],[data-card="diff"],[data-card="changes"],[data-card="terminal"]):not(.resized-card,:has(>section[data-collapsed])){flex:1 1 0;min-height:0}
 .workspace-column.full-width.resized-row .panel-slot:only-child:not(.resized-card,:has(>section[data-collapsed])){flex:1 1 0;min-height:0}
 .workspace-column.full-width.resized-row :is(#repo-list,#history,#diff-view){max-height:none;flex:1}
 .workspace-column.full-width.resized-row .changes #files{max-height:none;flex:1 1 auto;min-height:0}
@@ -624,3 +625,34 @@ section[data-collapsed] .hint-text{display:none}
   .layout--single:not(.multiple-columns) #history{max-height:360px}
   .layout--single:not(.multiple-columns) #diff-view{max-height:70vh}
 }
+
+/* Terminal follows the same card sizing and drag rules as the other panels. */
+.terminal-panel{overflow:hidden}
+.terminal-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;flex:none;margin-bottom:4px;min-width:0}
+.terminal-tabs{display:flex;align-items:center;gap:3px;flex:1 1 auto;min-width:0;overflow:auto}
+.terminal-tab{display:flex;align-items:center;border:1px solid var(--line);border-radius:5px;flex:none;background:var(--surface)}
+.terminal-tab.active{border-color:var(--line-3);background:var(--hover)}
+.terminal-tab button{display:flex;align-items:center;gap:5px;background:none;box-shadow:none;border:0;padding:3px 5px;font-size:10.5px;white-space:nowrap}
+.terminal-tab button.terminal-close{color:var(--muted);font-size:14px;padding:0 5px}
+.terminal-dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
+.terminal-dot.exited{background:var(--muted)}
+.terminal-live{color:var(--green);white-space:nowrap}
+.terminal-commands{display:flex;align-items:center;gap:3px;min-width:0}
+.terminal-commands select{font-size:10.5px;max-width:115px;padding-top:2px;padding-bottom:2px}
+.terminal-meta{display:flex;flex:none;align-items:center;gap:6px;color:var(--muted);font:10px var(--mono);padding:2px 0 5px;min-width:0}
+.terminal-meta>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.terminal-error{color:var(--red);font-size:11px;padding:3px 0}
+.terminal-host{position:relative;flex:1 1 0;min-height:110px;min-width:0;border:1px solid var(--line);border-radius:5px;background:#0b1118;overflow:hidden}
+.terminal-viewport{position:absolute;inset:4px;min-width:0;min-height:0;overflow:hidden}
+.terminal-viewport .xterm{height:100%;padding:0}
+.terminal-viewport .xterm-viewport{scrollbar-width:thin;background-color:#0b1118!important}
+.terminal-empty{height:100%;min-height:110px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:var(--muted)}
+.layout--single .terminal-panel,.workspace-column.full-width .terminal-panel{min-height:220px}
+.workspace-column.full-width .panel-slot[data-card="diff"]:not(.resized-card,:has(>section[data-collapsed])){flex:1 1 0;min-height:0}
+.workspace-column.full-width .panel-slot[data-card="terminal"]:not(.resized-card,:has(>section[data-collapsed])){flex:1 1 0;min-height:220px}
+.layout--single .terminal-panel[data-collapsed],.workspace-column.full-width .terminal-panel[data-collapsed]{min-height:0}
+.resized-card .terminal-panel{min-height:0!important}
+.resized-card .terminal-host{min-height:0}
+
+.terminal-panel.terminal-maximized{position:fixed!important;inset:39px 10px 8px;z-index:32;min-height:0!important;height:auto!important;box-shadow:0 0 0 9999px rgba(0,0,0,.45)}
+.terminal-maximized .card-grip{visibility:hidden}

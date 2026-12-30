@@ -383,6 +383,14 @@ def main():
             report_progress('node', 'Node.js / npm', 'done', 100, output('node', '--version'))
             print('Node.js:', output('node', '--version'))
         prepare_helper()
+        if os.name == 'nt':
+            try:
+                import winpty
+            except ImportError:
+                print('正在安装 Windows 终端支持（pywinpty）…', flush=True)
+                result = run(sys.executable, '-m', 'pip', 'install', 'pywinpty', check=False)
+                if result.returncode:
+                    print('Windows 终端依赖未能安装，Git 工作台的其他功能仍可使用。', flush=True)
         if not prebuilt:
             prepare_frontend()
         prepare_git()

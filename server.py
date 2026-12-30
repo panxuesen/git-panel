@@ -26,6 +26,8 @@ import urllib.parse
 import webbrowser
 import tempfile
 
+from terminal_sessions import terminal_action, has_running_sessions, prepare_reload as prepare_terminal_reload
+
 ROOT = Path(__file__).resolve().parent
 SKIP = {'.git', 'node_modules', 'vendor', '.venv', 'dist', 'build'}
 SCAN_SKIP = {'.cache', '.npm', '.pnpm-store', '.cargo', '.rustup', '.gradle', '.m2',
@@ -2718,6 +2720,8 @@ def recent_project_context(value):
 
 def action(data):
     op = data['op']
+    if op.startswith('terminal_'):
+        return terminal_action(data, REPOS)
     source = data.get('followSource')
     explicit = data.get('codexProject')
     if op == 'ai_config':
@@ -4239,6 +4243,8 @@ class Handler(BaseHTTPRequestHandler):
             if origin and origin != 'http://' + self.headers['Host'] and op != 'dsh_current':
                 self.reply(403, b'Forbidden')
                 return
+            if op == 'terminal_poll':
+                self.quiet = True
             if op == 'version':
                 self.quiet = True
                 self.reply(200, json.dumps({'data': page_version()}, ensure_ascii=False).encode())
@@ -4455,7 +4461,8 @@ def install_dsh_plugin():
 # web/dist/index.html: the page polls `version` (its mtime) and reloads itself after `npm run build`.
 # server.py: a watcher thread re-executes this process in place (same PID and port, so the
 # LaunchAgent sees nothing) once the new file compiles; a broken edit keeps the old server running.
-WATCHED = {'page': ROOT / 'web' / 'dist' / 'index.html', 'server': ROOT / 'server.py'}
+WATCHED = {'page': ROOT / 'web' / 'dist' / 'index.html', 'server': ROOT / 'server.py',
+           'terminal': ROOT / 'terminal_sessions.py'}
 SERVER_BOOT = time.time()
 ACTIVE = {'count': 0}     # requests being handled; a restart waits for them (up to 60 s)
 ACTIVE_LOCK = threading.Lock()
@@ -4476,28 +4483,34 @@ RELOAD = {}
 
 
 def watch_and_reload(server):
-    seen = mtime(WATCHED['server'])
+    sources = (WATCHED['server'], WATCHED['terminal'])
+    seen = tuple(mtime(path) for path in sources)
     while True:
         time.sleep(0.5)
-        now = mtime(WATCHED['server'])
+        now = tuple(mtime(path) for path in sources)
         if now == seen:
             continue
         time.sleep(0.3)  # let the editor finish writing
-        now = mtime(WATCHED['server'])
+        now = tuple(mtime(path) for path in sources)
         seen = now
-        check = subprocess.run([sys.executable, '-m', 'py_compile', str(WATCHED['server'])],
+        check = subprocess.run([sys.executable, '-m', 'py_compile', *(str(path) for path in sources)],
                                capture_output=True, text=True)
         if check.returncode != 0:
             RELOAD['error'] = (check.stderr.strip().splitlines() or ['语法错误'])[-1][:300]
             print('git-panel: server.py 有语法错误，继续用旧版本运行：', RELOAD['error'], file=sys.stderr, flush=True)
             continue
         RELOAD.pop('error', None)
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            with ACTIVE_LOCK:
-                if not ACTIVE['count']:
-                    break
-            time.sleep(0.1)
+        while True:
+            while has_running_sessions():
+                time.sleep(1)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                with ACTIVE_LOCK:
+                    if not ACTIVE['count']:
+                        break
+                time.sleep(0.1)
+            if prepare_terminal_reload():
+                break
         print('git-panel: server.py 已修改，正在重启', file=sys.stderr, flush=True)
         try:
             server.socket.close()

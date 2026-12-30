@@ -10,6 +10,7 @@ import { usePanel } from '../ui/panel'
 import { colDrag, onColDragEnd } from '../ui/colDrag'
 import { openRepoPicker, picker, pickerOpen, PICKERS } from '../ui/repoPicker'
 import RepoTree from './RepoTree.vue'
+import { openTerminal } from '../ui/terminal'
 
 const { open, toggle } = usePanel('repo')
 const list = ref<HTMLElement>()
@@ -217,6 +218,7 @@ function entryMenu(repo: string, entry: TreeEntry): ContextMenuItem[] {
   const items: ContextMenuItem[] = []
   if (entry.kind === 'dir') {
     items.push(
+      { label: '在终端中打开', onClick: () => openTerminal(repo, entry.path) },
       { label: '新建文件', disabled: app.busy, onClick: () => newEntry(repo, entry.path, 'file') },
       { label: '新建文件夹', disabled: app.busy, onClick: () => newEntry(repo, entry.path, 'dir') },
       { label: '粘贴', disabled: app.busy || !app.fileClipboard, title: pasteTitle(), onClick: () => pasteEntry(repo, entry.path) },
@@ -236,6 +238,7 @@ function entryMenu(repo: string, entry: TreeEntry): ContextMenuItem[] {
 }
 function repoMenu(r: Repo): ContextMenuItem[] {
   return [
+    { label: '在终端中打开', onClick: () => openTerminal(r.path) },
     { label: '新建文件', disabled: app.busy, onClick: () => newEntry(r.path, '', 'file') },
     { label: '新建文件夹', disabled: app.busy, onClick: () => newEntry(r.path, '', 'dir') },
     { label: '粘贴', disabled: app.busy || !app.fileClipboard, title: pasteTitle(), onClick: () => pasteEntry(r.path, '') },
@@ -408,6 +411,7 @@ function openMore(r: Repo, e: MouseEvent) {
                   :class="{ loading: app.repoTasks.get(r.path) === a.key }"
                   :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
                   :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>
+          <button class="mini repo-act" data-key="terminal" data-label="终端" title="在该仓库中打开终端" @click.stop="openTerminal(r.path)">终端</button>
           <button class="mini repo-act repo-more" data-more="1" title="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
                   aria-haspopup="listbox" :aria-expanded="ddIsOpen('repo-more', r.path)" hidden @click.stop="openMore(r, $event)">⋯</button>
         </div>

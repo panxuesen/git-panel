@@ -1,25 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import RepoPanel from './RepoPanel.vue'
 import CommitPanel from './CommitPanel.vue'
 import ChangesPanel from './ChangesPanel.vue'
 import GraphPanel from './GraphPanel.vue'
 import DiffPanel from './DiffPanel.vue'
+import TerminalPanel from './TerminalPanel.vue'
+import { terminalRequest } from '../ui/terminal'
 import { prefs, readJson } from '../lib/storage'
 import { endColDrag, startColDrag } from '../ui/colDrag'
 import { app, savePanels } from '../store'
 
 const panels = {
-  repo: RepoPanel, commit: CommitPanel, changes: ChangesPanel, graph: GraphPanel, diff: DiffPanel,
+  repo: RepoPanel, commit: CommitPanel, changes: ChangesPanel, graph: GraphPanel, diff: DiffPanel, terminal: TerminalPanel,
 }
 type Panel = keyof typeof panels
 type Mode = 'single' | 'double' | 'triple'
-const names: Record<Panel, string> = { repo: '仓库', commit: '提交', changes: '更改', graph: '提交图', diff: '差异' }
+const names: Record<Panel, string> = { repo: '仓库', commit: '提交', changes: '更改', graph: '提交图', diff: '差异', terminal: '终端' }
 const defaults: Record<Mode, Panel[][]> = {
-  single: [['repo', 'commit', 'changes', 'graph', 'diff']],
-  double: [['repo', 'commit'], ['changes', 'graph'], ['diff']],
-  triple: [['repo'], ['commit', 'changes', 'graph'], ['diff']],
+  single: [['repo', 'commit', 'changes', 'graph', 'diff', 'terminal']],
+  double: [['repo', 'commit'], ['changes', 'graph'], ['diff', 'terminal']],
+  triple: [['repo'], ['commit', 'changes', 'graph'], ['diff', 'terminal']],
 }
 
 interface StackSizing { weights: Partial<Record<Panel, number>>; heightScale: number }
@@ -36,6 +38,21 @@ const allPanels = Object.keys(panels) as Panel[]
 const modeForWidth = (): Mode => window.innerWidth <= 820 ? 'single' : window.innerWidth < 1680 ? 'double' : 'triple'
 const sideCount = (mode: Mode, columns: Panel[][]) => columns.length - (mode === 'double' ? 1 : 0)
 
+function migrateTerminal(columns: unknown, stackSizes?: Record<string, StackSizing>) {
+  if (!Array.isArray(columns) || !columns.every(Array.isArray)) return
+  const ids = columns.flat()
+  if (ids.length === allPanels.length - 1 && !ids.includes('terminal')
+      && allPanels.filter(id => id !== 'terminal').every(id => ids.filter(item => item === id).length === 1)) {
+    const stack = columns.find(column => column.includes('diff'))
+    if (!stack) return
+    const oldSizing = stackSizes?.[[...stack].sort().join('|')]
+    stack.push('terminal')
+    if (oldSizing && stackSizes) {
+      stackSizes[[...stack].sort().join('|')] = { ...oldSizing,
+        weights: { ...oldSizing.weights, terminal: oldSizing.weights.diff || 1 / stack.length } }
+    }
+  }
+}
 function validColumns(mode: Mode, columns: unknown): columns is Panel[][] {
   if (!Array.isArray(columns) || !columns.every(Array.isArray)) return false
   const count = sideCount(mode, columns)
@@ -78,6 +95,7 @@ function initialSettings(): LayoutSettings {
   const saved = readJson<LayoutSettings | null>(key, null)
   if (saved) {
     const custom = saved.custom
+    migrateTerminal(custom?.columns, custom?.stackSizes)
     if (custom && Object.hasOwn(defaults, custom.mode) && validColumns(custom.mode, custom.columns)) {
       return { automatic: saved.automatic !== false, custom: normalizeCustom(custom.mode, custom) }
     }
@@ -92,6 +110,7 @@ function initialSettings(): LayoutSettings {
     Math.abs(modes.indexOf(a) - modes.indexOf(current)) - Math.abs(modes.indexOf(b) - modes.indexOf(current)))]
   for (const mode of ordered) {
     const preference = previous[mode]
+    migrateTerminal(preference?.columns, preference?.stackSizes)
     if (!preference || !validColumns(mode, preference.columns)) continue
     const widths = validWidths(preference.widths, sideCount(mode, preference.columns)) ? preference.widths : undefined
     if (widths || JSON.stringify(preference.columns) !== JSON.stringify(defaults[mode])) {
@@ -161,7 +180,8 @@ const hasBottom = computed(() => mode.value === 'double' && !!columns.value[coun
 const rowHeights = computed(() => hasBottom.value ? activeCustom.value?.rowHeights : undefined)
 const gridRows = computed(() => {
   if (!hasBottom.value) return undefined
-  const sizes = rowHeights.value || [5, 2]
+  const terminalInBottom = app.panels.terminal && columns.value[count.value]?.includes('terminal')
+  const sizes = rowHeights.value || (terminalInBottom ? [5, 4] : [5, 2])
   return `minmax(0,${sizes[0]}fr) 6px minmax(0,${sizes[1]}fr)`
 })
 const stackKey = (cards: Panel[]) => [...cards].sort().join('|')
@@ -185,7 +205,7 @@ function cardStyle(cards: Panel[], panel: Panel) {
   const weight = cardWeight(cards, panel)
   if (weight === undefined) return {}
   const total = cards.reduce((sum, card) => {
-    const expanded = app.panels[card] ?? card !== 'commit'
+    const expanded = app.panels[card] ?? (card !== 'commit' && card !== 'terminal')
     return sum + (expanded ? cardWeight(cards, card) || 0 : 0)
   }, 0)
   return { '--card-weight': total > 0 ? weight / total : weight }
@@ -429,6 +449,22 @@ function endCardDrag() {
   dragged.value = null
   target.value = null
 }
+
+watch(() => terminalRequest.seq, async () => {
+  const column = columns.value.findIndex(cards => cards.includes('terminal'))
+  if (column < 0) return
+  if (activeCustom.value) {
+    if (column < count.value && shares.value[column] === 0) {
+      activeCustom.value.widths = defaultWidths()
+    }
+    if (rowHeights.value?.[column === count.value ? 1 : 0] === 0) delete activeCustom.value.rowHeights
+    const sizing = stackSizing(columns.value[column])
+    if (sizing?.weights.terminal === 0) delete activeCustom.value.stackSizes![stackKey(columns.value[column])]
+    save()
+  }
+  await nextTick()
+  slots.terminal?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+})
 
 onMounted(() => {
   measure()

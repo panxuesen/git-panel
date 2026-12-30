@@ -16,10 +16,10 @@ function readRow(line: IBufferLine, row: number, chars: string[], cells: CellPos
   }
 }
 
-function readLogicalLine(terminal: Terminal, bufferLineNumber: number): { text: string; cells: CellPosition[] } | null {
+function readLogicalLine(terminal: Terminal, rowIndex: number): { text: string; cells: CellPosition[] } | null {
   const buffer = terminal.buffer.active
-  if (bufferLineNumber < 0 || bufferLineNumber >= buffer.length) return null
-  let startRow = bufferLineNumber
+  if (rowIndex < 0 || rowIndex >= buffer.length) return null
+  let startRow = rowIndex
   while (startRow > 0 && buffer.getLine(startRow)?.isWrapped) startRow--
   const chars: string[] = []
   const cells: CellPosition[] = []
@@ -36,7 +36,7 @@ export class TerminalLinkProvider implements ILinkProvider {
   constructor(private readonly terminal: Terminal) {}
 
   provideLinks(bufferLineNumber: number, callback: (links: ILink[] | undefined) => void): void {
-    const logical = readLogicalLine(this.terminal, bufferLineNumber)
+    const logical = bufferLineNumber < 1 ? null : readLogicalLine(this.terminal, bufferLineNumber - 1)
     if (!logical) {
       callback(undefined)
       return

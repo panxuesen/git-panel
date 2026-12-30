@@ -355,7 +355,7 @@ function openMore(r: Repo, e: MouseEvent) {
   moreFor.value = {
     path: r.path,
     items: [...acts.querySelectorAll<HTMLElement>('button[data-key][hidden]')]
-      .map(h => ({ value: h.dataset.key!, label: h.dataset.label!, title: h.title })),
+      .map(h => ({ value: h.dataset.key!, label: h.dataset.label!, title: h.dataset.tooltip || '' })),
   }
   openDropdown({ ...moreConfig, key: r.path }, b)
 }
@@ -370,49 +370,49 @@ function openMore(r: Repo, e: MouseEvent) {
       <span id="repo-batch" class="repo-batch push">
         <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini"
                 :class="{ loading: app.batch.key === a.key }"
-                :title="`对${scopeLabel}（${app.repos.length} 个）执行「${a.label}」。` + a.title"
+                :data-tooltip="`对${scopeLabel}（${app.repos.length} 个）执行「${a.label}」。` + a.title"
                 :disabled="app.busy || !!app.batch.key || !app.repos.length" @click.stop="onBatch(a)">{{ batchLabel(a) }}</button>
       </span>
     </div>
-    <div id="project-scope" role="status" :title="app.scope?.scanRoots?.join('\n') || app.scope?.project || ''">{{ scopeText }}</div>
+    <div id="project-scope" role="status" :data-tooltip="app.scope?.scanRoots?.join('\n') || app.scope?.project || ''">{{ scopeText }}</div>
     <input id="filter" v-model="app.filter" type="search" aria-label="筛选仓库" placeholder="筛选仓库或分支" :disabled="app.busy">
     <div id="repo-list" ref="list" class="scroll">
       <div v-if="showInit" class="repo-init">
         <div>这个项目还不是 Git 仓库：<code>{{ app.scope!.project }}</code></div>
         <button class="primary" :disabled="app.busy"
-                :title="'在 ' + app.scope!.project + ' 里创建 master 分支的 Git 仓库，缺少时生成 .gitignore 和 README.md，可同时设置远端地址'"
+                :data-tooltip="'在 ' + app.scope!.project + ' 里创建 master 分支的 Git 仓库，缺少时生成 .gitignore 和 README.md，可同时设置远端地址'"
                 @click.stop="initRepo">初始化 Git 仓库</button>
       </div>
       <div v-for="r in shown" v-else :key="r.path" class="repo-row" :class="{ selected: app.repo === r.path }"
            @contextmenu.prevent.stop="openRepoMenu($event, r)">
         <button class="repo-line" :aria-pressed="app.repo === r.path" :aria-expanded="treeFor(r.path).open.has('')" :disabled="app.busy"
-                :title="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="toggleTree(r)">
+                :data-tooltip="r.path + (changesOf(r) ? '\n' + changesOf(r) + ' 个文件有未提交的改动' : '')" @click="toggleTree(r)">
           <span class="repo-tree-caret" aria-hidden="true">{{ treeFor(r.path).open.has('') ? '▾' : '▸' }}</span>
           <strong>{{ baseName(r.path) }}</strong><small>{{ r.branch || '未检出分支' }}</small>
-          <em v-if="changesOf(r)" class="repo-dirty" :title="changesOf(r) + ' 个文件有未提交的改动'">{{ changesOf(r) }}</em>
+          <em v-if="changesOf(r)" class="repo-dirty" :data-tooltip="changesOf(r) + ' 个文件有未提交的改动'">{{ changesOf(r) }}</em>
           <span>{{ r.upstream ? r.behind + '↓ ' + r.ahead + '↑' : '' }}</span>
         </button>
-        <div v-if="planOf(r)" class="repo-plan" :title="planText(r)">
+        <div v-if="planOf(r)" class="repo-plan" :data-tooltip="planText(r)">
           <span>{{ planText(r) }}</span>
-          <em v-if="planOf(r)!.stashed" class="repo-stashed" title="切换分支前自动储藏的改动，可在提交面板「弹出」里恢复">已自动储藏</em>
-          <em v-if="offBranch(r)" :title="planOf(r)!.error">{{ planOf(r)!.branches.length ? '目标 ' + planOf(r)!.branches.join(' / ') : '未填写分支' }}</em>
+          <em v-if="planOf(r)!.stashed" class="repo-stashed" data-tooltip="切换分支前自动储藏的改动，可在提交面板「弹出」里恢复">已自动储藏</em>
+          <em v-if="offBranch(r)" :data-tooltip="planOf(r)!.error">{{ planOf(r)!.branches.length ? '目标 ' + planOf(r)!.branches.join(' / ') : '未填写分支' }}</em>
         </div>
         <div class="repo-acts" :data-path="r.path">
           <button v-for="a in REPO_ACTIONS.filter(x => x.batch)" :key="a.key" class="mini repo-act"
                   :class="{ loading: app.repoTasks.get(r.path) === a.key }"
-                  :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
+                  :data-key="a.key" :data-label="a.label" :data-tooltip="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
                   :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>
           <button v-for="mode in (['switch', 'pull'] as const)" :key="mode" class="mini repo-act repo-pick"
                   :class="{ loading: app.repoTasks.get(r.path) === mode }" :data-key="mode" :data-label="PICKERS[mode].label"
-                  :title="PICKERS[mode].title" :aria-label="PICKERS[mode].label + ' ' + baseName(r.path)" aria-haspopup="listbox"
+                  :data-tooltip="PICKERS[mode].title" :aria-label="PICKERS[mode].label + ' ' + baseName(r.path)" aria-haspopup="listbox"
                   :aria-expanded="pickerOpen(r.path, mode)" :disabled="app.repoTasks.has(r.path)"
                   @click.stop="openRepoPicker(r, mode, $event.currentTarget as HTMLElement)">{{ PICKERS[mode].label }}<span class="dd-caret"></span></button>
           <button v-for="a in REPO_ACTIONS.filter(x => !x.batch)" :key="a.key" class="mini repo-act"
                   :class="{ loading: app.repoTasks.get(r.path) === a.key }"
-                  :data-key="a.key" :data-label="a.label" :title="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
+                  :data-key="a.key" :data-label="a.label" :data-tooltip="a.title" :aria-label="a.label + ' ' + baseName(r.path)"
                   :disabled="app.repoTasks.has(r.path)" @click.stop="onRepoAction(r, a)">{{ a.label }}</button>
-          <button class="mini repo-act" data-key="terminal" data-label="终端" title="在该仓库中打开终端" @click.stop="openTerminal(r.path)">终端</button>
-          <button class="mini repo-act repo-more" data-more="1" title="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
+          <button class="mini repo-act" data-key="terminal" data-label="终端" data-tooltip="在该仓库中打开终端" @click.stop="openTerminal(r.path)">终端</button>
+          <button class="mini repo-act repo-more" data-more="1" data-tooltip="更多操作" :aria-label="'更多操作 ' + baseName(r.path)"
                   aria-haspopup="listbox" :aria-expanded="ddIsOpen('repo-more', r.path)" hidden @click.stop="openMore(r, $event)">⋯</button>
         </div>
         <div v-if="treeFor(r.path).open.has('')" class="repo-tree" role="tree" :aria-label="baseName(r.path) + ' 文件'">

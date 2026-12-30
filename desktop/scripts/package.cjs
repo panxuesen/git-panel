@@ -42,7 +42,7 @@ async function build() {
   fs.mkdirSync(runtime, { recursive: true })
   fs.mkdirSync(appSource, { recursive: true })
 
-  for (const name of ['LICENSE', 'server.py', 'terminal_sessions.py', 'setup_env.py', 'setup_node.py', 'setup.sh', 'setup.ps1', 'ensure-launch-entry.py', 'claude-session.swift']) {
+  for (const name of ['LICENSE', 'server.py', 'terminal_sessions.py', 'terminal_bridge.py', 'setup_env.py', 'setup_node.py', 'setup.sh', 'setup.ps1', 'ensure-launch-entry.py', 'claude-session.swift']) {
     fs.copyFileSync(path.join(root, name), path.join(runtime, name))
   }
   const web = path.join(runtime, 'web')

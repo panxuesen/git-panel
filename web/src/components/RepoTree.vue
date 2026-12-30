@@ -26,7 +26,7 @@ const emit = defineEmits<{
       <button class="tree-item" :class="{ active: activeKey === 'file:' + repo + ':' + entry.path, ignored: entry.ignored }"
               :style="{ paddingLeft: (depth * 12 + 4) + 'px' }"
               :aria-expanded="entry.kind === 'dir' ? open.has(entry.path) : undefined"
-              :title="entry.path + (entry.ignored ? '\n已被 Git 忽略' : '')"
+              :data-tooltip="entry.path + (entry.ignored ? '\n已被 Git 忽略' : '')"
               @click.stop="entry.kind === 'dir' ? emit('toggle', repo, entry.path) : emit('file', repo, entry.path)"
               @contextmenu.prevent.stop="emit('menu', repo, entry, $event)">
         <span class="tree-caret" aria-hidden="true">{{ entry.kind === 'dir' ? (open.has(entry.path) ? '▾' : '▸') : '' }}</span>

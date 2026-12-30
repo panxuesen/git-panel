@@ -151,17 +151,17 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
   <section class="commit-box" data-panel="commit" :data-collapsed="open ? undefined : ''">
     <div class="head branch-bar">
       <slot name="grip" />
-      <button class="ptoggle b-toggle" :aria-expanded="open" title="展开或收起提交与拉取推送" @click.stop="toggle">
-        <span class="caret" aria-hidden="true">▾</span><span id="b-repo" class="b-repo" :title="s?.path">{{ s ? baseName(s.path) : '' }}</span>
+      <button class="ptoggle b-toggle" :aria-expanded="open" data-tooltip="展开或收起提交与拉取推送" @click.stop="toggle">
+        <span class="caret" aria-hidden="true">▾</span><span id="b-repo" class="b-repo" :data-tooltip="s?.path">{{ s ? baseName(s.path) : '' }}</span>
       </button>
       <button id="remote" class="dd dd-remote" aria-haspopup="listbox" :aria-expanded="ddIsOpen('remote')" aria-label="远端"
-              :title="'远端：' + (app.remote || '没有远端')" :disabled="busy || !s"
+              :data-tooltip="'远端：' + (app.remote || '没有远端')" :disabled="busy || !s"
               @click.stop="toggleDropdown(remoteDd, $event.currentTarget as HTMLElement)">
         <svg class="dd-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 12h7a2.5 2.5 0 0 0 .4-4.97A3.5 3.5 0 0 0 5.1 6.2 2.9 2.9 0 0 0 4.5 12Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
         <span class="dd-label">{{ app.remote || '没有远端' }}</span><span class="dd-caret" aria-hidden="true"></span>
       </button>
       <button id="branch-select" class="dd dd-branch" aria-haspopup="listbox" :aria-expanded="ddIsOpen('branch-select')" aria-label="切换分支"
-              :title="'切换分支：' + (s?.branch || (s ? viewing : ''))" :disabled="busy || !s"
+              :data-tooltip="'切换分支：' + (s?.branch || (s ? viewing : ''))" :disabled="busy || !s"
               @click.stop="toggleDropdown(branchDd, $event.currentTarget as HTMLElement)">
         <svg class="dd-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="4" cy="3.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="6" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5v6M4 9c0-2 2-3 4-3h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="dd-label">{{ s ? s.branch || viewing : '' }}</span><span class="dd-caret" aria-hidden="true"></span>
@@ -169,58 +169,58 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Enter' && (e.metaKey || e.ctrl
       <span id="b-up" class="b-up">{{ s?.upstream ? '→ ' + s.upstream : s?.branch ? '无跟踪分支' : '' }}</span>
       <span id="b-count" class="b-count">{{ s?.upstream ? s.behind + '↓ ' + s.ahead + '↑' : '' }}</span>
       <button v-if="back" id="back-branch" class="mini" :disabled="busy"
-              :title="'检出分支 ' + back.name + '（最新提交 ' + back.hash.slice(0, 7) + '），结束查看旧版本'"
+              :data-tooltip="'检出分支 ' + back.name + '（最新提交 ' + back.hash.slice(0, 7) + '），结束查看旧版本'"
               @click="switchBranch(back.name)">回到 {{ back.name }}</button>
     </div>
     <div class="commit-meta">
       <div id="staged-summary">{{ s ? (s.staged ? s.staged.trim().split('\n').at(-1)!.trim() : '暂存区为空') : '' }}</div>
-      <button v-if="identity" id="identity" class="mini identity" :class="{ unset: identityUnset }" :title="identityTitle"
+      <button v-if="identity" id="identity" class="mini identity" :class="{ unset: identityUnset }" :data-tooltip="identityTitle"
               :disabled="busy" @click="editIdentity">{{ identityUnset ? '未设置提交人' : '提交人：' + identity.name + ' <' + identity.email + '>' }}</button>
     </div>
     <div class="msg-box">
       <textarea id="message" ref="box" v-model="app.message" rows="1" placeholder="提交信息（⌘Enter 提交）" :disabled="busy" @keydown="onKey"></textarea>
       <div class="msg-tools">
         <button id="generate" class="msg-act" :class="{ loading: app.generatingMessage }" :aria-busy="app.generatingMessage" :aria-label="app.generatingMessage ? '正在生成提交信息' : 'AI 生成提交信息'" :disabled="busy || !s || !s.staged"
-                :title="app.generatingMessage ? '正在生成提交信息…' : s && !s.staged ? '暂存区为空，无法生成提交信息' : 'AI 生成提交信息（会将暂存区差异发送给当前 Agent 或已配置的自定义 API）'" @click="generateMessage">
+                :data-tooltip="app.generatingMessage ? '正在生成提交信息…' : s && !s.staged ? '暂存区为空，无法生成提交信息' : 'AI 生成提交信息（会将暂存区差异发送给当前 Agent 或已配置的自定义 API）'" @click="generateMessage">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 9.3 5.2 13 6.5 9.3 7.8 8 11.5 6.7 7.8 3 6.5 6.7 5.2Z" fill="currentColor"/><path d="M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6Z" fill="currentColor"/></svg>
         </button>
         <button id="commit" class="msg-act" aria-label="提交暂存区" :disabled="busy || !s || !s.staged || !s.tree"
-                :title="s && !s.staged ? '暂存区为空，无法提交' : '提交暂存区（⌘Enter）'" @click="commit">
+                :data-tooltip="s && !s.staged ? '暂存区为空，无法提交' : '提交暂存区（⌘Enter）'" @click="commit">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button id="push-one" class="msg-act" aria-label="推送" :class="{ loading: running('push-one') }"
                 :disabled="busy || running('push-one') || !s?.branch || !s?.remotes.length"
-                :title="pushOneTitle" @click="onPushOne">
+                :data-tooltip="pushOneTitle" @click="onPushOne">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3.5M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </div>
     <div class="sync">
       <button id="fetch" :class="{ loading: running('fetch') }" :disabled="busy || running('fetch') || !s?.remotes.length"
-              title="检查更新（git fetch）：从所选远端下载最新的提交和分支信息，只更新远端分支记录（如 origin/master），不改本地分支和工作区" @click="fetchRemote">检查更新</button>
+              data-tooltip="检查更新（git fetch）：从所选远端下载最新的提交和分支信息，只更新远端分支记录（如 origin/master），不改本地分支和工作区" @click="fetchRemote">检查更新</button>
       <button id="pull" :class="{ loading: running('pull') }" :disabled="busy || running('pull') || !s?.upstream"
-              title="拉取：检查所选远端的更新，并同步当前分支；分叉时自动合并，冲突时进入冲突处理" @click="pull">拉取</button>
+              data-tooltip="拉取：检查所选远端的更新，并同步当前分支；分叉时自动合并，冲突时进入冲突处理" @click="pull">拉取</button>
       <button id="push" :class="{ loading: running('push') }"
-              :disabled="busy || running('push') || !s?.branch || !s?.remotes.length" :title="pushTitle"
+              :disabled="busy || running('push') || !s?.branch || !s?.remotes.length" :data-tooltip="pushTitle"
               @click="onPush">全自动推送</button>
       <button id="force-push" class="g-reset" :class="{ loading: running('force-push') }"
               :disabled="busy || running('force-push') || !s?.branch || !s?.head || !s?.remotes.includes(app.remote)"
-              :title="'强推（git push --force）：覆盖 ' + app.remote + '/' + (s?.pushBranch || s?.branch || '') + ' 的提交历史'"
+              :data-tooltip="'强推（git push --force）：覆盖 ' + app.remote + '/' + (s?.pushBranch || s?.branch || '') + ' 的提交历史'"
               @click="forcePush">强推</button>
       <button id="pull-from" class="repo-pick" aria-haspopup="listbox" :aria-expanded="!!s && pickerOpen(s.path, 'pull', 'main')"
               :class="{ loading: !!s && app.repoTasks.get(s.path) === 'pull' }"
               :disabled="busy || !s?.branch || (!!s && app.repoTasks.get(s.path) === 'pull')"
-              title="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；发生冲突时可以逐处解决冲突"
+              data-tooltip="拉取自：选一个本地或远端分支合并到当前分支。能快进就快进，否则生成合并提交；发生冲突时可以逐处解决冲突"
               @click.stop="onPullFrom">拉取自<span class="dd-caret" aria-hidden="true"></span></button>
       <button id="bump" :class="{ loading: !!s && app.repoTasks.get(s.path) === 'bump' }"
               :disabled="busy || !s || app.repoTasks.has(s.path)"
-              title="升级版本号：检查远端更新后，读取最近更新的 10 个分支里根目录或 desktop/package.json 的 version，取最大的版本把最后一位加 1，并同步对应 lockfile（不提交）"
+              data-tooltip="升级版本号：检查远端更新后，读取最近更新的 10 个分支里根目录或 desktop/package.json 的 version，取最大的版本把最后一位加 1，并同步对应 lockfile（不提交）"
               @click="onBump">升级版本号</button>
       <button id="stash" :disabled="busy || !s?.files.length || s.files.some(isConflict)"
-              title="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净" @click="stash">储藏</button>
+              data-tooltip="储藏：把工作区和暂存区的全部改动（包括未跟踪的新文件）存起来，工作区恢复干净" @click="stash">储藏</button>
       <button id="stash-pop" class="repo-pick" :disabled="busy || !stashes"
               aria-haspopup="listbox" :aria-expanded="ddIsOpen('stash-pop')"
-              :title="stashes ? '选择一条储藏记录，执行 git stash pop；恢复冲突时保留该记录' : '弹出：没有储藏'"
+              :data-tooltip="stashes ? '选择一条储藏记录，执行 git stash pop；恢复冲突时保留该记录' : '弹出：没有储藏'"
               @click="toggleDropdown(stashDd, $event.currentTarget as HTMLElement)">
         {{ stashes ? '弹出 ' + stashes : '弹出' }}<span class="dd-caret" aria-hidden="true"></span>
       </button>

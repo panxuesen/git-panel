@@ -74,7 +74,7 @@ const resolve = (choice: string, index: number) => conflictCall('conflict_resolv
 <template>
   <div class="cf">
     <div class="cf-bar">
-      <button v-for="c in choices" :key="c.label" class="mini" :class="c.cls" :title="c.title" :aria-label="c.title"
+      <button v-for="c in choices" :key="c.label" class="mini" :class="c.cls" :data-tooltip="c.title" :aria-label="c.title"
               :disabled="app.busy" @click.stop="c.run()">{{ c.label }}</button>
     </div>
     <div v-if="!v.exists" class="placeholder">工作区里没有这个文件（{{ KIND[v.code] || v.code }}）。选择删除，或在上方用某一边的版本。</div>
@@ -88,9 +88,9 @@ const resolve = (choice: string, index: number) => conflictCall('conflict_resolv
         <colgroup><col style="width:40px"><col></colgroup>
         <tr v-for="(r, i) in rows" :key="i" :class="r.cls">
           <td v-if="r.block !== undefined" colspan="2">
-            <button class="cf-act" title="这一处保留当前分支的内容" aria-label="这一处保留当前分支的内容" :disabled="app.busy" @click.stop="resolve('current', r.block)">采用当前更改</button><span class="cf-sep">|</span>
-            <button class="cf-act" title="这一处保留传入分支的内容" aria-label="这一处保留传入分支的内容" :disabled="app.busy" @click.stop="resolve('incoming', r.block)">采用传入的更改</button><span class="cf-sep">|</span>
-            <button class="cf-act" title="这一处先放当前、再放传入的内容" aria-label="这一处先放当前、再放传入的内容" :disabled="app.busy" @click.stop="resolve('both', r.block)">保留双方更改</button>
+            <button class="cf-act" data-tooltip="这一处保留当前分支的内容" aria-label="这一处保留当前分支的内容" :disabled="app.busy" @click.stop="resolve('current', r.block)">采用当前更改</button><span class="cf-sep">|</span>
+            <button class="cf-act" data-tooltip="这一处保留传入分支的内容" aria-label="这一处保留传入分支的内容" :disabled="app.busy" @click.stop="resolve('incoming', r.block)">采用传入的更改</button><span class="cf-sep">|</span>
+            <button class="cf-act" data-tooltip="这一处先放当前、再放传入的内容" aria-label="这一处先放当前、再放传入的内容" :disabled="app.busy" @click.stop="resolve('both', r.block)">保留双方更改</button>
             <span class="cf-no">第 {{ r.block + 1 }} / {{ v.blocks }} 处</span>
           </td>
           <template v-else>

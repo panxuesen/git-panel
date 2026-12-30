@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from './UiSelect.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -11,6 +12,7 @@ import { prefs, readJson } from '../lib/storage'
 import { ask } from '../ui/ask'
 import { usePanel } from '../ui/panel'
 import { owner, terminalRequest } from '../ui/terminal'
+import { copyMenuText, openContextMenu, readMenuText } from '../ui/contextMenu'
 
 type Snapshot = { id: string; repo: string; cwd: string; rows: number; cols: number; text: string; offset: number; reset: boolean; exited: boolean; code: number | null }
 type Session = Omit<Snapshot, 'text' | 'reset'>
@@ -86,6 +88,19 @@ function queueInput(id: string, text: string) {
   for (const part of text.match(/[\s\S]{1,4096}/gu) || []) {
     view.input = view.input.catch(() => undefined).then(() => api('terminal_input', { id, text: part })).catch(e => { error.value = e.message })
   }
+}
+function terminalMenu(event: MouseEvent, session: Session) {
+  const terminal = views.get(session.id)?.terminal
+  if (!terminal) return
+  const selected = terminal.getSelection()
+  openContextMenu(event, [
+    { label: '复制', disabled: !selected, onClick: () => { void copyMenuText(selected) } },
+    { label: '粘贴', disabled: session.exited, onClick: async () => {
+      const text = await readMenuText()
+      if (text !== null && !session.exited) { terminal.paste(text); terminal.focus() }
+    } },
+    { label: '全选', onClick: () => { terminal.selectAll(); terminal.focus() } },
+  ])
 }
 function makeView(s: Snapshot) {
   const terminal = new Terminal({ rows: s.rows, cols: s.cols, fontFamily: 'Menlo, Consolas, monospace', fontSize: 12,
@@ -255,37 +270,33 @@ onBeforeUnmount(() => {
     <div class="head">
       <slot name="grip" />
       <button class="ptoggle" :aria-expanded="open" @click.stop="toggle"><span class="caret" aria-hidden="true">▾</span>终端</button>
-      <span v-if="sessions.length" class="count" title="活动终端会话数">{{ live }}/{{ sessions.length }}</span>
+      <span v-if="sessions.length" class="count" data-tooltip="活动终端会话数">{{ live }}/{{ sessions.length }}</span>
       <small v-if="!open && live" class="terminal-live">{{ live }} 个会话运行中</small>
-      <button v-if="open" class="mini push" :title="maximized ? '恢复卡片大小' : '最大化终端'" :aria-label="maximized ? '恢复卡片大小' : '最大化终端'" @click="maximize">{{ maximized ? '▣' : '□' }}</button>
-      <button class="mini" :class="{ push: !open }" :disabled="!currentRepo || spawning" :title="'在当前仓库新建终端 ' + currentRepo" @click="newTerminal">+ 新建</button>
+      <button v-if="open" class="mini push" :data-tooltip="maximized ? '恢复卡片大小' : '最大化终端'" :aria-label="maximized ? '恢复卡片大小' : '最大化终端'" @click="maximize">{{ maximized ? '▣' : '□' }}</button>
+      <button class="mini" :class="{ push: !open }" :disabled="!currentRepo || spawning" :data-tooltip="'在当前仓库新建终端 ' + currentRepo" @click="newTerminal">+ 新建</button>
     </div>
     <div v-show="open" class="terminal-toolbar">
       <div class="terminal-tabs" role="tablist" aria-label="终端会话">
         <div v-for="s in sessions" :key="s.id" class="terminal-tab" :class="{ active: activeId === s.id }">
-          <button role="tab" :aria-selected="activeId === s.id" :title="s.cwd" @click="select(s.id)"><span class="terminal-dot" :class="{ exited: s.exited }"></span>{{ tabLabel(s) }}</button>
-          <button class="terminal-close" title="关闭终端" aria-label="关闭终端" @click="closeSession(s)">×</button>
+          <button role="tab" :aria-selected="activeId === s.id" :data-tooltip="s.cwd" @click="select(s.id)"><span class="terminal-dot" :class="{ exited: s.exited }"></span>{{ tabLabel(s) }}</button>
+          <button class="terminal-close" data-tooltip="关闭终端" aria-label="关闭终端" @click="closeSession(s)">×</button>
         </div>
       </div>
       <div v-if="commandRepo" class="terminal-commands">
-        <select v-model="commandIndex" aria-label="常用命令" title="在新会话中执行此仓库的最近使用或已保存命令">
-          <option value="">常用命令</option>
-          <optgroup v-if="recentChoices.length" label="最近使用">
-            <option v-for="item in recentChoices" :key="'r' + item.index" :value="'r:' + item.index">{{ item.command }}</option>
-          </optgroup>
-          <optgroup v-if="savedCommands.length" label="已保存">
-            <option v-for="(c, i) in savedCommands" :key="'s' + i" :value="'s:' + i">{{ c.name }}</option>
-          </optgroup>
-        </select>
+        <UiSelect id="terminal-command" v-model="commandIndex" aria-label="常用命令" class="mini" searchable :min-width="260"
+                  data-tooltip="在新会话中执行此仓库的最近使用或已保存命令"
+                  :options="[{ value: '', label: '常用命令' },
+                    ...recentChoices.map(item => ({ value: 'r:' + item.index, label: item.command, group: '最近使用' })),
+                    ...savedCommands.map((c, i) => ({ value: 's:' + i, label: c.name, sub: c.command, search: c.name + ' ' + c.command, group: '已保存' }))]" />
         <button class="mini" :disabled="commandIndex === '' || spawning" @click="runCommand">运行</button>
-        <button class="mini" :title="selectedKind === 's' ? '编辑常用命令' : selectedKind === 'r' ? '保存为常用命令' : '添加常用命令'" @click="editCommand">{{ commandIndex === '' ? '+' : selectedKind === 'r' ? '保存' : '编辑' }}</button>
-        <button v-if="commandIndex !== ''" class="mini" :title="selectedKind === 'r' ? '从最近使用中移除' : '删除常用命令'" @click="deleteCommand">×</button>
+        <button class="mini" :data-tooltip="selectedKind === 's' ? '编辑常用命令' : selectedKind === 'r' ? '保存为常用命令' : '添加常用命令'" @click="editCommand">{{ commandIndex === '' ? '+' : selectedKind === 'r' ? '保存' : '编辑' }}</button>
+        <button v-if="commandIndex !== ''" class="mini" :data-tooltip="selectedKind === 'r' ? '从最近使用中移除' : '删除常用命令'" @click="deleteCommand">×</button>
       </div>
     </div>
-    <div v-if="active" class="terminal-meta"><span :title="'启动目录：' + active.cwd">{{ active.cwd }}</span><span :class="{ 'terminal-live': !active.exited }">{{ active.exited ? '已退出' + (active.code === null ? '' : ' (' + active.code + ')') : '已连接' }}</span><button class="mini" :disabled="active.exited" title="发送 Ctrl+C" @click="queueInput(active.id, '\x03')">中断</button></div>
+    <div v-if="active" class="terminal-meta"><span :data-tooltip="'启动目录：' + active.cwd">{{ active.cwd }}</span><span :class="{ 'terminal-live': !active.exited }">{{ active.exited ? '已退出' + (active.code === null ? '' : ' (' + active.code + ')') : '已连接' }}</span><button class="mini" :disabled="active.exited" data-tooltip="发送 Ctrl+C" @click="queueInput(active.id, '\x03')">中断</button></div>
     <div v-if="error" class="terminal-error" role="status">{{ error }}</div>
     <div ref="host" class="terminal-host">
-      <div v-for="s in sessions" v-show="activeId === s.id" :key="s.id" :ref="el => setViewport(s.id, el)" class="terminal-viewport" />
+      <div v-for="s in sessions" v-show="activeId === s.id" :key="s.id" :ref="el => setViewport(s.id, el)" class="terminal-viewport" @contextmenu.prevent.stop="terminalMenu($event, s)" />
       <div v-if="!sessions.length" class="terminal-empty"><span>{{ spawning ? '正在打开终端…' : '在仓库中打开交互式终端' }}</span><button class="primary" :disabled="!currentRepo || spawning" @click="create()">打开终端</button></div>
     </div>
   </section>

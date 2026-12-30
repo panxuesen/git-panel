@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import UiModal from './UiModal.vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { authorizeWiki, authorizeWikiViaBrowser, importProject } from '../actions'
 import type { ProjectPlan } from '../lib/types'
 import { app, run } from '../store'
 
 const emit = defineEmits<{ scan: [] }>()
-const dialog = ref<HTMLDialogElement>()
+const dialog = ref<InstanceType<typeof UiModal>>()
 const input = ref('')
 const kind = ref<ProjectPlan['kind']>('all')
 const username = ref('')
@@ -15,6 +16,7 @@ const loading = ref(false)
 const authorizing = ref(false)
 const browserAuthing = ref(false)
 const authStatus = ref('')
+const passwordOpen = ref(false)
 const usernameInput = ref<HTMLInputElement>()
 const secretInput = ref<HTMLInputElement>()
 let browserAuthSeq = 0
@@ -32,6 +34,7 @@ function show() {
   kind.value = app.plan?.kind || 'all'
   error.value = ''
   authStatus.value = ''
+  passwordOpen.value = false
   cancelBrowserAuth()
   dialog.value?.showModal()
 }
@@ -92,6 +95,7 @@ const authorize = run(async () => {
 })
 
 const submit = run(async () => {
+  if (!input.value.trim() || loading.value || browserAuthing.value) return
   error.value = ''
   loading.value = true
   try {
@@ -103,16 +107,19 @@ const submit = run(async () => {
   } catch (e) {
     error.value = (e as Error).message
     // The wiki wants a sign-in: put the cursor where the login goes.
-    if (isLink.value && /登录|授权|权限/.test(error.value)) (username.value.trim() ? secretInput.value : usernameInput.value)?.focus()
+    if (isLink.value && /登录|授权|权限/.test(error.value)) {
+      passwordOpen.value = true
+      nextTick(() => (username.value.trim() ? secretInput.value : usernameInput.value)?.focus())
+    }
   } finally { loading.value = false }
 })
 defineExpose({ show })
 </script>
 
 <template>
-  <dialog ref="dialog" class="project-import" aria-labelledby="project-import-title"
+  <UiModal ref="dialog" class="project-import" aria-labelledby="project-import-title"
           @cancel="loading && $event.preventDefault()" @close="cancelBrowserAuth">
-    <form @submit.prevent="submit">
+    <form novalidate @submit.prevent="submit">
       <div id="project-import-title" class="ask-title">导入项目</div>
       <div class="ask-body">识别服务和 release 分支，列出本地找到的仓库并切换到对应分支；有未提交改动的仓库会先自动储藏再切换。导入的需求会保存在需求列表里，之后可随时点击切换。</div>
       <div class="ask-fields">
@@ -132,8 +139,9 @@ defineExpose({ show })
             </button>
             <span class="project-auth-tip">使用浏览器中已登录的 wiki 会话，无需输入密码</span>
           </div>
-          <details class="project-password">
-            <summary>或使用账号密码授权</summary>
+          <div class="project-password">
+            <button type="button" class="project-disclosure" :aria-expanded="passwordOpen" aria-controls="project-password-fields" @click="passwordOpen = !passwordOpen"><span class="dd-caret" aria-hidden="true"></span>或使用账号密码授权</button>
+            <div v-show="passwordOpen" id="project-password-fields">
             <div class="ask-fields">
               <label class="ask-field">用户名（使用访问令牌时留空）
                 <input ref="usernameInput" v-model="username" autocomplete="off">
@@ -145,10 +153,11 @@ defineExpose({ show })
             <div class="project-auth-row">
               <button type="button" class="mini" :disabled="!secret.trim()" @click="authorize">{{ authorizing ? '验证中…' : '账号授权' }}</button>
             </div>
-          </details>
+            </div>
+          </div>
           <div v-if="authStatus" class="project-auth-ok" :class="{ pending: browserAuthing }" role="status">{{ authStatus }}</div>
         </fieldset>
-        <div class="project-roots" :title="roots.join('\n')">{{ roots.length ? `在 ${roots.length} 个目录中查找仓库` : '在扫描范围内查找仓库' }}
+        <div class="project-roots" :data-tooltip="roots.join('\n')">{{ roots.length ? `在 ${roots.length} 个目录中查找仓库` : '在扫描范围内查找仓库' }}
           <button type="button" class="mini" :disabled="loading || browserAuthing" @click="emit('scan')">设置扫描范围</button>
         </div>
       </div>
@@ -158,12 +167,10 @@ defineExpose({ show })
         <button type="submit" class="primary" :disabled="app.busy || browserAuthing || !input.trim()">{{ loading ? '识别并切换中…' : '导入并切换分支' }}</button>
       </div>
     </form>
-  </dialog>
+  </UiModal>
 </template>
 
 <style scoped>
-.project-import{border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,var(--panel-3),var(--panel-2));color:var(--text);padding:15px 17px 13px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04)}
-.project-import::backdrop{background:rgba(3,7,12,.68);backdrop-filter:blur(4px)}
 textarea{resize:vertical;background:var(--surface);border:1px solid var(--line2);border-radius:6px;padding:5px 7px;font:11.5px/1.5 var(--mono);color:var(--text)}
 textarea:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 65%,var(--line2));box-shadow:var(--focus)}
 .project-kinds{display:flex;gap:14px;border:0;margin:0;padding:0;font-size:11.5px}
@@ -177,7 +184,9 @@ textarea:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 65%,var
 .project-auth-ok.pending{color:var(--muted)}
 .project-auth-tip{font-size:10.5px}
 .project-password{margin-top:7px}
-.project-password summary{cursor:pointer}
+.project-disclosure{display:flex;align-items:center;gap:6px;border:0;background:none;box-shadow:none;padding:2px 0;color:var(--muted)}
+.project-disclosure .dd-caret{transform:rotate(-90deg)}
+.project-disclosure[aria-expanded="true"] .dd-caret{transform:none}
 .project-password .ask-fields{margin-top:7px}
 .project-roots{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted)}
 .project-error{color:var(--red)}

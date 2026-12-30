@@ -106,7 +106,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="t-foot">
         <span>{{ info.hash.slice(0, 7) }}</span>
-        <button class="mini" title="复制完整提交哈希" aria-label="复制完整提交哈希" @click.stop="copy">复制</button>
+        <button class="mini" data-tooltip="复制完整提交哈希" aria-label="复制完整提交哈希" @click.stop="copy">复制</button>
         <a v-if="info.web" :href="info.web" target="_blank" rel="noopener noreferrer">在 GitHub 上打开</a>
         <span v-if="info.parents.length > 1" class="muted">合并提交 · 差异相对第一个父提交</span>
       </div>

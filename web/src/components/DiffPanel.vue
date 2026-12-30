@@ -198,7 +198,7 @@ async function showLine(target0: HTMLElement) {
     tag.setAttribute('aria-label', blameText(b))
     tag.tabIndex = 0
     tag.setAttribute('role', 'button')
-    tag.title = '点击查看提交详情'
+    tag.dataset.tooltip = '点击查看提交详情'
     tag.onclick = (event) => { event.stopPropagation(); toggleBlame(tag, b) }
     tag.onkeydown = (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return
@@ -332,21 +332,21 @@ defineExpose({ redrawSoon })
   <section id="diff-panel" class="diff-panel" data-panel="diff" :data-collapsed="open ? undefined : ''">
     <div class="head">
       <slot name="grip" />
-      <button class="ptoggle diff-toggle" :aria-expanded="open" :title="open ? '收起差异' : '展开差异'" @click.stop="toggle">
+      <button class="ptoggle diff-toggle" :aria-expanded="open" :data-tooltip="open ? '收起差异' : '展开差异'" @click.stop="toggle">
         <span class="caret" aria-hidden="true">▾</span>
-        <span id="diff-title" :title="d?.title">{{ d?.title || '差异' }}</span>
+        <span id="diff-title" :data-tooltip="d?.title">{{ d?.title || '差异' }}</span>
       </button>
-      <span id="diff-sub" :title="sub">{{ sub }}</span>
+      <span id="diff-sub" :data-tooltip="sub">{{ sub }}</span>
       <div v-if="d?.fileView && (d.editable || draft)" class="file-tools push">
         <template v-if="draft">
           <span v-if="dirty" class="muted">未保存</span>
           <button class="mini" :disabled="app.busy" @click="cancelEdit">取消编辑</button>
-          <button class="mini primary" :disabled="app.busy || !dirty" title="保存文件（⌘/Ctrl+S）" @click="saveRepoFile">保存</button>
+          <button class="mini primary" :disabled="app.busy || !dirty" data-tooltip="保存文件（⌘/Ctrl+S）" @click="saveRepoFile">保存</button>
         </template>
         <button v-else class="mini" :disabled="app.busy" @click="beginEdit">编辑文件</button>
       </div>
       <button v-if="canEditChange" class="mini" :disabled="app.busy"
-              title="编辑工作区文件，已暂存的内容保持不变" @click="beginEdit">编辑文件</button>
+              data-tooltip="编辑工作区文件，已暂存的内容保持不变" @click="beginEdit">编辑文件</button>
       <div v-if="!d?.fileView" class="seg push" role="group" aria-label="差异视图">
         <button id="mode-split" :aria-pressed="app.diffMode === 'split'" @click="setDiffMode('split')">并排</button>
         <button id="mode-unified" :aria-pressed="app.diffMode === 'unified'" @click="setDiffMode('unified')">合并</button>
@@ -364,7 +364,7 @@ defineExpose({ redrawSoon })
         <ConflictEditor v-else-if="body.kind === 'conflict'" :v="d!.conflict!" />
         <div v-else-if="body.kind === 'editor' && draft" class="file-editor">
           <span v-show="editorBlame" ref="editorAnchor" class="blame file-editor-anchor" :class="{ pending: editorBlame?.uncommitted }"
-                role="button" tabindex="0" title="点击查看提交详情"
+                role="button" tabindex="0" data-tooltip="点击查看提交详情"
                 @click.stop="toggleEditorBlame" @keydown="editorBlameKey">{{ editorBlame ? blameText(editorBlame) : '' }}</span>
           <div class="file-editor-gutter"><pre ref="gutter" aria-hidden="true">{{ lineNumbers }}</pre></div>
           <div class="file-editor-code" :class="{ composing }">

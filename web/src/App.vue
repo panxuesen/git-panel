@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import ApiSettings from './components/ApiSettings.vue'
+import UiSelect from './components/UiSelect.vue'
+import UiTooltip from './components/UiTooltip.vue'
 import AskDialog from './components/AskDialog.vue'
 import BlameCard from './components/BlameCard.vue'
 import ContextMenu from './components/ContextMenu.vue'
@@ -42,11 +44,9 @@ const setScope = run(async (mode: typeof app.scopeMode) => {
   catch (e) { app.scopeMode = previous; throw e }
   finally { app.scopeLoading = false }
 })
-function onScope(event: Event) {
-  const select = event.target as HTMLSelectElement
-  const mode = select.value as typeof app.scopeMode
+function onScope(value: string) {
+  const mode = value as typeof app.scopeMode
   if (mode === 'project' && !app.plan) {
-    select.value = app.scopeMode   // stays until an import succeeds
     projectImport.value?.show()
   } else void setScope(mode)
 }
@@ -138,36 +138,33 @@ const recentLabel = computed(() => {
 
 onMounted(() => {
   if (fileMode) return
-  call('codex_projects').then(list => { app.codexProjects = list }).catch(() => {}).finally(startBackground)
+  void startBackground()
+  call('codex_projects').then(list => { app.codexProjects = list }).catch(() => {})
 })
 </script>
 
 <template>
   <header>
     <h1><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="6" r="1.5"/><path d="M4 5v6M4 9c0-2 2-3 4-3h2.5"/></svg></span>Git 工作台</h1><span class="spacer"></span>
-    <select id="follow-source" v-model="app.followSource" aria-label="项目来源" class="mini" :disabled="app.busy" @change="onFollowSource">
-      <option value="auto">{{ followLabel() }}</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="dsh">DeepSeek Harness</option><option value="workbuddy">WorkBuddy</option>
-    </select>
-    <select v-show="app.followSource === 'codex' && app.scope?.source === 'Codex'" id="codex-project" v-model="app.codexProject"
-            aria-label="Codex 项目跟随方式" class="mini" :disabled="app.busy" @change="onCodexProject">
-      <option value="">跟随当前聊天</option>
-      <option v-for="p in app.codexProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
-    </select>
-    <select id="scope-mode" class="mini" aria-label="仓库范围" :value="app.scopeMode" :aria-busy="app.scopeLoading || undefined"
-            :disabled="app.busy" @change="onScope">
-      <option v-if="app.scopeMode === 'recent'" value="recent">最近打开</option>
-      <option value="follow">跟随 agent</option><option value="project">跟随项目</option><option value="all">自定义扫描范围</option>
-    </select>
+    <UiSelect id="follow-source" v-model="app.followSource" aria-label="项目来源" class="mini" :disabled="app.busy"
+              :options="[{ value: 'auto', label: followLabel() }, { value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' },
+                         { value: 'dsh', label: 'DeepSeek Harness' }, { value: 'workbuddy', label: 'WorkBuddy' }]" @change="onFollowSource" />
+    <UiSelect v-if="app.followSource === 'codex' && app.scope?.source === 'Codex'" id="codex-project" v-model="app.codexProject"
+              aria-label="Codex 项目跟随方式" class="mini" :disabled="app.busy" searchable :min-width="240"
+              :options="[{ value: '', label: '跟随当前聊天' }, ...app.codexProjects.map(p => ({ value: p.id, label: p.name }))]" @change="onCodexProject" />
+    <UiSelect id="scope-mode" class="mini" aria-label="仓库范围" :model-value="app.scopeMode" :aria-busy="app.scopeLoading || undefined"
+              :disabled="app.busy" :options="[...(app.scopeMode === 'recent' ? [{ value: 'recent', label: '最近打开' }] : []),
+                         { value: 'follow', label: '跟随 agent' }, { value: 'project', label: '跟随项目' }, { value: 'all', label: '自定义扫描范围' }]" @change="onScope" />
     <span v-if="app.scopeLoading" class="scope-loading" role="status">加载中…</span>
     <button id="recent-picker" class="mini repo-pick" :disabled="app.busy"
             aria-haspopup="listbox" :aria-expanded="ddIsOpen('recent-pick')"
-            title="最近打开：查看跟随 agent 时出现过的项目，点击可切换查看"
+            data-tooltip="最近打开：查看跟随 agent 时出现过的项目，点击可切换查看"
             @click="toggleDropdown(recentDd, $event.currentTarget as HTMLElement)">
       <span class="plan-pick-label">{{ recentLabel }}</span><span class="dd-caret"></span>
     </button>
     <button v-if="app.plans.length" id="plan-picker" class="mini repo-pick" :disabled="app.busy"
             aria-haspopup="listbox" :aria-expanded="ddIsOpen('plan-pick')"
-            title="需求列表：点击切换需求，并把对应仓库切到该需求的 release 分支"
+            data-tooltip="需求列表：点击切换需求，并把对应仓库切到该需求的 release 分支"
             @click="toggleDropdown(planDd, $event.currentTarget as HTMLElement)">
       <span class="plan-pick-label">{{ planLabel }}</span><span class="dd-caret"></span>
     </button>
@@ -183,6 +180,7 @@ onMounted(() => {
   </div>
   <WorkbenchLayout />
   <HoverTip />
+  <UiTooltip />
   <BlameCard />
   <AskDialog />
   <ProjectImport ref="projectImport" @scan="configureScan" />

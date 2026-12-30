@@ -11,12 +11,14 @@ import { sessionPrefs } from './lib/storage'
 import { app, call, notice, run } from './store'
 import { askState } from './ui/ask'
 import { dd } from './ui/dropdown'
+import { modalStack } from './ui/modal'
+import { contextMenu } from './ui/contextMenu'
 
 /* ---------- follow the foreground project ---------- */
 let tracking = false
 async function checkProject() {
   const mode = app.followSource
-  if (tracking || app.busy || document.hidden || app.scopeMode === 'recent' || (app.scopeMode !== 'follow' && mode !== 'auto')) return
+  if (tracking || app.busy || app.scopeMode === 'recent' || (app.scopeMode !== 'follow' && mode !== 'auto')) return
   if (mode === 'codex' && app.codexProject) return
   tracking = true
   const currentScope = app.scope
@@ -26,7 +28,7 @@ async function checkProject() {
   if (!watchingAll) previous.push(app.scope?.project || app.scope?.reason || null)
   try {
     const result = await call('watch_project', { previous, all: watchingAll })
-    if (!result || app.busy || document.hidden || app.scope !== currentScope
+    if (!result || app.busy || app.scope !== currentScope
         || app.scopeMode !== scopeMode || mode !== app.followSource || (mode === 'codex' && app.codexProject)) return
     if (watchingAll) app.scope = { ...app.scope!, source: result.context.source }
     else await run(() => refreshRepos(result))()
@@ -96,7 +98,7 @@ let hotTimer = 0
 const SCROLLERS = ['repo-list', 'files', 'history', 'diff-view']
 
 function hotIdle() {
-  if (app.fileDrafts.size || app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || document.querySelector('dialog[open]')) return false
+  if (app.fileDrafts.size || app.busy || app.tasks.size || app.repoTasks.size || askState.open || dd.config || contextMenu.open || modalStack.length) return false
   const a = document.activeElement as HTMLInputElement | null
   // Typing in the filter or the message box: wait until focus leaves it.
   if (a && a.matches('textarea, input:not([type=hidden])') && a.value) return false

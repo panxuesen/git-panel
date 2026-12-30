@@ -585,6 +585,29 @@ class GitOperations(unittest.TestCase):
         self.assertEqual(lockfile.read_text(), 'invalid json')
 
 
+class CodexProjects(unittest.TestCase):
+    def test_watch_switches_to_unregistered_project_without_git(self):
+        with tempfile.TemporaryDirectory(prefix='git-panel-codex-') as tmp:
+            project = Path(tmp) / 'project-hub'
+            project.mkdir()
+            thread = '00000000-0000-0000-0000-000000000001'
+            db = Path(tmp) / 'state_5.sqlite'
+            with sqlite3.connect(db) as connection:
+                connection.execute('CREATE TABLE threads (id TEXT, cwd TEXT, project_id TEXT)')
+                connection.execute('INSERT INTO threads VALUES (?, ?, NULL)', (thread, str(project)))
+            with patch.object(server, 'CODEX_HOME', Path(tmp)), patch.object(server, 'IS_WINDOWS', False), \
+                    patch.object(server, 'codex_state', return_value={}), \
+                    patch.object(server, 'codex_owner_route', return_value=f'/local/{thread}'.encode()), \
+                    patch.object(server.subprocess, 'check_output', return_value='123'):
+                result = server.action({'op': 'watch_project', 'followSource': 'codex',
+                                        'previous': ['Codex', str(Path(tmp) / 'old-project')]})
+                self.assertEqual(result['context']['project'], str(project.resolve()))
+                self.assertEqual(result['context']['name'], 'project-hub')
+                self.assertEqual(result['repos'], [])
+                self.assertIsNone(result['snapshot'])
+                self.assertFalse((project / '.git').exists())
+
+
 class DshProjects(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='git-panel-dsh-')

@@ -49,3 +49,9 @@ window.gitPanelStartup.onState(render)
 window.gitPanelStartup.getState().then(render)
 retry.addEventListener('click', () => window.gitPanelStartup.retry())
 document.querySelector('#open-log').addEventListener('click', () => window.gitPanelStartup.openLog())
+
+const toggleLog = document.querySelector('#toggle-log')
+toggleLog.addEventListener('click', () => {
+  log.hidden = !log.hidden
+  toggleLog.setAttribute('aria-expanded', String(!log.hidden))
+})

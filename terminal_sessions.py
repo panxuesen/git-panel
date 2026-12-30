@@ -174,18 +174,12 @@ LOCK = threading.Lock()
 RESTARTING = False
 
 
-def has_running_sessions():
-    with LOCK:
-        return any(not session.exited for session in SESSIONS.values())
-
-
 def prepare_reload():
     global RESTARTING
     with LOCK:
-        if any(not session.exited for session in SESSIONS.values()):
+        if SESSIONS:
             return False
         RESTARTING = True
-    close_all()
     return True
 
 

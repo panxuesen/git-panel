@@ -89,16 +89,16 @@ defineExpose({ alignCommitFiles })
           <span class="g-title-cell">
             <span class="g-title">{{ g.commit.title }}</span>
             <span class="g-actions">
-              <button class="mini g-roll" :title="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
+              <button class="mini g-roll" :data-tooltip="viewTitle(g.commit)" :aria-label="viewTitle(g.commit)"
                       :disabled="app.busy || isHeadCommit(g.commit)" @click.stop="viewCommit(g.commit)">切到此版本</button>
-              <button class="mini g-roll" :title="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
+              <button class="mini g-roll" :data-tooltip="rollbackTitle(g.commit)" :aria-label="rollbackTitle(g.commit)"
                       :disabled="app.busy || isHeadCommit(g.commit) || detached" @click.stop="rollback(g.commit)" @keydown.enter.stop>回滚</button>
-              <button class="mini g-roll g-reset" title="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
+              <button class="mini g-roll g-reset" data-tooltip="重置到此版本（git reset --hard）：移动当前分支并丢弃未提交的跟踪文件改动"
                       :disabled="app.busy || detached" @click.stop="resetHard(g.commit)" @keydown.enter.stop>重置到此版本</button>
             </span>
           </span>
           <span v-if="refsOf(g).length" class="refs" :style="{ '--lane': g.color }">
-            <span v-for="it in refsOf(g).slice(0, 2)" :key="it.name" class="ref" :class="{ 'ref-current': it.current, 'ref-tag': it.tag }" :title="it.title">
+            <span v-for="it in refsOf(g).slice(0, 2)" :key="it.name" class="ref" :class="{ 'ref-current': it.current, 'ref-tag': it.tag }" :data-tooltip="it.title">
               <svg v-if="it.tag || it.remoteOnly" class="ref-ico" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
                 <path v-if="it.tag" :d="TAG" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
                 <path v-else :d="CLOUD" fill="currentColor" />
@@ -106,11 +106,11 @@ defineExpose({ alignCommitFiles })
               <span class="ref-name">{{ it.name }}</span>
               <svg v-if="it.remotes.length && !it.remoteOnly" class="ref-ico" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path :d="CLOUD" fill="currentColor" /></svg>
             </span>
-            <span v-if="refsOf(g).length > 2" class="ref ref-more" :title="moreRefsTitle(refsOf(g).slice(2))">+{{ refsOf(g).length - 2 }}</span>
+            <span v-if="refsOf(g).length > 2" class="ref ref-more" :data-tooltip="moreRefsTitle(refsOf(g).slice(2))">+{{ refsOf(g).length - 2 }}</span>
           </span>
-          <span v-if="showBranch(g)" class="g-branch" :style="{ '--lane': g.color }" :title="g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支'">{{ g.branch || '—' }}</span>
+          <span v-if="showBranch(g)" class="g-branch" :style="{ '--lane': g.color }" :data-tooltip="g.branch ? '提交分支（按提交图推断）：' + g.branch : '无法推断提交分支'">{{ g.branch || '—' }}</span>
           <span class="g-author">{{ g.commit.author }}</span>
-          <span class="g-date" :title="g.commit.date">{{ graphDate(g.commit.date) }}</span>
+          <span class="g-date" :data-tooltip="g.commit.date">{{ graphDate(g.commit.date) }}</span>
         </div>
         <div v-if="app.openCommits.has(g.commit.hash)" class="c-files">
           <!-- Keep every lane drawn straight down beside the expanded file list. -->

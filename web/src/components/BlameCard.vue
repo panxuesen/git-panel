@@ -57,16 +57,16 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
             <span class="bc-author">{{ b.author }}</span>
             <span v-if="b.email" class="bc-email">{{ b.email }}</span>
           </span>
-          <span class="bc-when" :title="absolute(b.ts)">{{ relative(b.ts) }}</span>
+          <span class="bc-when" :data-tooltip="absolute(b.ts)">{{ relative(b.ts) }}</span>
         </div>
         <div class="bc-subject">{{ subject }}</div>
         <div v-if="body" class="bc-body">{{ body }}</div>
         <div class="bc-foot">
-          <span class="bc-chip bc-branch" title="分支（按提交图推断）">
+          <span class="bc-chip bc-branch" data-tooltip="分支（按提交图推断）">
             <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M5 3v7.5M5 10.5a2 2 0 1 0 0 .01M11 5.5a2 2 0 1 0 0-.01M11 5.5c0 3-6 2-6 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             {{ b.branch || '未知分支' }}
           </span>
-          <button class="bc-chip bc-hash" title="复制完整提交哈希" @click.stop="copy">
+          <button class="bc-chip bc-hash" data-tooltip="复制完整提交哈希" @click.stop="copy">
             <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.5 8h3.9M10.6 8h3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             {{ b.hash.slice(0, 7) }}
           </button>

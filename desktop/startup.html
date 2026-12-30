@@ -25,10 +25,10 @@
     </div>
     <div class="overall-progress" aria-hidden="true"><i id="overall-bar"></i></div>
     <ol id="steps" class="steps" aria-label="环境检测进度"></ol>
-    <details class="logs">
-      <summary class="log-header"><span>启动日志</span><button id="open-log" type="button">打开日志目录</button></summary>
-      <pre id="log" aria-live="off">等待环境检测程序…</pre>
-    </details>
+    <div class="logs">
+      <div class="log-header"><button id="toggle-log" type="button" aria-expanded="false" aria-controls="log">启动日志</button><button id="open-log" type="button">打开日志目录</button></div>
+      <pre id="log" aria-live="off" hidden>等待环境检测程序…</pre>
+    </div>
     <div class="actions">
       <button id="retry" hidden>重新检测并启动</button>
     </div>

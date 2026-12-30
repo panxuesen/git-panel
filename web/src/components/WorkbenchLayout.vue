@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSelect from './UiSelect.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import RepoPanel from './RepoPanel.vue'
@@ -164,10 +165,10 @@ function editableLayout(): CustomLayout {
   }
   return settings.value.custom!
 }
-function selectLayout(event: Event) {
+function selectLayout(value: string) {
   finishResize?.()
   endCardDrag()
-  const automatic = (event.target as HTMLSelectElement).value === 'auto'
+  const automatic = value === 'auto'
   if (!automatic && !settings.value.custom) {
     applyCustom({ columns: columns.value, widths: shares.value })
   } else settings.value.automatic = automatic
@@ -483,11 +484,9 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="#layout-mode-control">
-    <select id="layout-mode" class="mini" aria-label="布局方式" :value="settings.automatic ? 'auto' : 'custom'"
-            title="自动布局随窗口调整卡片位置，自定义布局保留卡片位置和列宽比例" @change="selectLayout">
-      <option value="auto">自动布局</option>
-      <option value="custom">自定义布局</option>
-    </select>
+    <UiSelect id="layout-mode" class="mini" aria-label="布局方式" :model-value="settings.automatic ? 'auto' : 'custom'"
+              data-tooltip="自动布局随窗口调整卡片位置，自定义布局保留卡片位置和列宽比例"
+              :options="[{ value: 'auto', label: '自动布局' }, { value: 'custom', label: '自定义布局' }]" @change="selectLayout" />
   </Teleport>
   <div ref="layout" class="layout" :class="['layout--' + mode, { 'card-dragging': dragged, 'multiple-columns': count > 1 }]"
        :style="{ gridTemplateColumns: gridColumns, gridTemplateRows: gridRows }" @dragstart="startCardDrag" @dragover="dragOver"
@@ -507,7 +506,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="position < column.length - 1" class="row-resizer card-resizer" :data-after="panel"
              role="separator" aria-orientation="horizontal" :aria-label="'调整' + names[panel] + '与' + names[column[position + 1]] + '之间的高度'"
-             tabindex="0" title="上下拖动调整卡片高度，双击恢复默认"
+             tabindex="0" data-tooltip="上下拖动调整卡片高度，双击恢复默认"
              @pointerdown="startCardResize($event, i, position)" @dblclick="resetCardSizes(i)"
              @keydown="nudgeHeight($event, () => stackResize(i, position), () => resetCardSizes(i))">
         </div>
@@ -523,14 +522,14 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <div v-if="hasBottom" class="row-resizer layout-row-resizer" role="separator" aria-orientation="horizontal"
-         aria-label="调整上下布局高度" tabindex="0" title="上下拖动调整布局高度，双击恢复默认"
+         aria-label="调整上下布局高度" tabindex="0" data-tooltip="上下拖动调整布局高度，双击恢复默认"
          @pointerdown="startRowResize" @dblclick="resetRowSizes"
          @keydown="nudgeHeight($event, rowResize, resetRowSizes)">
     </div>
     <div v-for="i in count - 1" :key="'separator-' + i" class="col-resizer" :class="{ 'row-hidden': rowHeights?.[0] === 0 }"
          :style="{ gridColumn: String(i * 2), gridRow: '1' }"
          role="separator" aria-orientation="vertical" :aria-label="'调整第 ' + i + ' 条分隔线'"
-         tabindex="0" title="拖动调整宽度，拖到边缘隐藏，双击恢复"
+         tabindex="0" data-tooltip="拖动调整宽度，拖到边缘隐藏，双击恢复"
          @pointerdown="startResize($event, i - 1)" @dblclick="resetWidths" @keydown="nudge($event, i - 1)">
     </div>
   </div>
@@ -538,7 +537,7 @@ onBeforeUnmount(() => {
     <Teleport v-for="panel in allPanels" :key="panel" :to="slots[panel] || 'body'" :disabled="!slots[panel]">
       <component :is="panels[panel]">
         <template #grip>
-          <span class="card-grip" draggable="true" :title="'拖动' + names[panel] + '卡片，可上下排序或移到左右列'" :aria-label="'拖动' + names[panel] + '卡片'"><i></i></span>
+          <span class="card-grip" draggable="true" :data-tooltip="'拖动' + names[panel] + '卡片，可上下排序或移到左右列'" :aria-label="'拖动' + names[panel] + '卡片'"><i></i></span>
         </template>
       </component>
     </Teleport>

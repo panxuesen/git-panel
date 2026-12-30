@@ -26,7 +26,7 @@ import urllib.parse
 import webbrowser
 import tempfile
 
-from terminal_sessions import terminal_action, has_running_sessions, prepare_reload as prepare_terminal_reload
+from terminal_bridge import worker as terminal_worker
 
 ROOT = Path(__file__).resolve().parent
 SKIP = {'.git', 'node_modules', 'vendor', '.venv', 'dist', 'build'}
@@ -123,7 +123,7 @@ def codex_thread_project(thread, state, projects):
         project = next((project for project in projects if project['id'] == assigned), None)
         if project:
             return project
-    if not cwd or not Path(cwd).is_dir():
+    if not cwd or not Path(cwd).is_absolute() or not Path(cwd).is_dir():
         return None
     folder = Path(cwd).resolve()
     try:
@@ -131,11 +131,11 @@ def codex_thread_project(thread, state, projects):
         if common.name == '.git':
             folder = common.parent.resolve()
     except (ValueError, OSError, subprocess.SubprocessError):
-        common = None
+        pass
     matches = [project for project in projects if is_within(folder, project['project'])]
     if matches:
         return max(matches, key=lambda project: len(Path(project['project']).parts))
-    if common is not None and common.name == '.git' and folder not in (Path('/'), Path.home()):
+    if folder.parent != folder and folder != Path.home():
         return {'project': str(folder), 'name': folder.name}
 
 
@@ -2721,7 +2721,7 @@ def recent_project_context(value):
 def action(data):
     op = data['op']
     if op.startswith('terminal_'):
-        return terminal_action(data, REPOS)
+        return terminal_worker.action(data, REPOS)
     source = data.get('followSource')
     explicit = data.get('codexProject')
     if op == 'ai_config':
@@ -4249,14 +4249,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.quiet = True
                 self.reply(200, json.dumps({'data': page_version()}, ensure_ascii=False).encode())
                 return
+            # Read-only background polling must not hold up a backend restart.
+            tracked = op not in ('watch_status', 'watch_project', 'terminal_poll')
             with ACTIVE_LOCK:
-                ACTIVE['count'] += 1
+                if ACTIVE.get('restarting'):
+                    self.reply(503, json.dumps({'error': '服务正在更新，请稍后重试'}, ensure_ascii=False).encode())
+                    return
+                if tracked:
+                    ACTIVE['count'] += 1
             try:
                 result = action(data)
+                self.reply(200, json.dumps({'data': result}, ensure_ascii=False).encode())
             finally:
-                with ACTIVE_LOCK:
-                    ACTIVE['count'] -= 1
-            self.reply(200, json.dumps({'data': result}, ensure_ascii=False).encode())
+                if tracked:
+                    with ACTIVE_LOCK:
+                        ACTIVE['count'] -= 1
         except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
             self.reply(400, json.dumps({'error': str(exc)}, ensure_ascii=False).encode())
 
@@ -4462,9 +4469,9 @@ def install_dsh_plugin():
 # server.py: a watcher thread re-executes this process in place (same PID and port, so the
 # LaunchAgent sees nothing) once the new file compiles; a broken edit keeps the old server running.
 WATCHED = {'page': ROOT / 'web' / 'dist' / 'index.html', 'server': ROOT / 'server.py',
-           'terminal': ROOT / 'terminal_sessions.py'}
+           'terminal': ROOT / 'terminal_sessions.py', 'terminal_bridge': ROOT / 'terminal_bridge.py'}
 SERVER_BOOT = time.time()
-ACTIVE = {'count': 0}     # requests being handled; a restart waits for them (up to 60 s)
+ACTIVE = {'count': 0}     # foreground requests being handled; a restart waits for them
 ACTIVE_LOCK = threading.Lock()
 
 
@@ -4483,7 +4490,7 @@ RELOAD = {}
 
 
 def watch_and_reload(server):
-    sources = (WATCHED['server'], WATCHED['terminal'])
+    sources = (WATCHED['server'], WATCHED['terminal'], WATCHED['terminal_bridge'])
     seen = tuple(mtime(path) for path in sources)
     while True:
         time.sleep(0.5)
@@ -4501,22 +4508,17 @@ def watch_and_reload(server):
             continue
         RELOAD.pop('error', None)
         while True:
-            while has_running_sessions():
-                time.sleep(1)
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                with ACTIVE_LOCK:
-                    if not ACTIVE['count']:
-                        break
-                time.sleep(0.1)
-            if prepare_terminal_reload():
-                break
+            with ACTIVE_LOCK:
+                if not ACTIVE['count']:
+                    ACTIVE['restarting'] = True
+                    break
+            time.sleep(0.1)
         print('git-panel: server.py 已修改，正在重启', file=sys.stderr, flush=True)
         try:
             server.socket.close()
         except OSError:
             pass
-        os.execv(sys.executable, [sys.executable, *sys.argv])
+        os.execve(sys.executable, [sys.executable, *sys.argv], terminal_worker.restart_environment())
 
 
 if __name__ == '__main__':

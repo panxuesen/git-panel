@@ -50,7 +50,7 @@ function place() {
   const up = below < 220 && above > below
   style.value = {
     width: width + 'px', left: left + 'px',
-    maxHeight: Math.min(c.maxHeight || 420, up ? above : below) + 'px',
+    maxHeight: Math.max(0, Math.min(c.maxHeight || 420, up ? above : below)) + 'px',
     top: up ? '' : r.bottom + 4 + 'px',
     bottom: up ? innerHeight - r.top + 4 + 'px' : '',
   }
@@ -87,11 +87,14 @@ function choose(index: number) {
   if (item.value !== c.value() || c.reselect) c.onSelect(item)
 }
 function onKey(e: KeyboardEvent) {
+  if (e.isComposing) return
   if (e.key === 'ArrowDown') { e.preventDefault(); move(1) }
   else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
+  else if (e.key === 'Home' && e.target === list.value) { e.preventDefault(); active.value = firstEnabled(); scrollActive() }
+  else if (e.key === 'End' && e.target === list.value) { e.preventDefault(); active.value = view.value.flat.findLastIndex(x => !x.disabled); scrollActive() }
   else if (e.key === 'Enter') { e.preventDefault(); choose(active.value) }
   else if (e.key === 'Escape') { e.preventDefault(); const a = dd.anchor; closeDropdown(); a?.focus() }
-  else if (e.key === 'Tab') closeDropdown()
+  else if (e.key === 'Tab') { const anchor = dd.anchor; closeDropdown(); anchor?.focus() }
 }
 
 function mark(text: string) {
@@ -119,17 +122,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <Teleport to="body">
   <div v-show="cfg" id="dd" ref="pop" class="dd-pop" :class="{ 'no-search': !cfg?.searchable }" :style="style"
        @keydown="onKey">
     <input ref="search" v-model="query" type="search" autocomplete="off" spellcheck="false" aria-label="搜索"
            :placeholder="cfg?.searchPlaceholder || '搜索'">
     <div v-if="dd.status" class="dd-status" :class="{ err: dd.statusErr }">{{ dd.status }}</div>
-    <div ref="list" class="dd-list" role="listbox" tabindex="-1">
+    <div id="dd-listbox" ref="list" class="dd-list" role="listbox" tabindex="-1" :aria-activedescendant="active >= 0 ? 'dd-option-' + active : undefined">
       <template v-for="g in view.groups" :key="g.name">
         <div v-if="g.name" class="dd-group">{{ g.name }}<span class="count">{{ g.items.length }}</span></div>
-        <div v-for="{ item, index } in g.items" :key="item.value" class="dd-opt" role="option"
+        <div v-for="{ item, index } in g.items" :key="item.value" :id="'dd-option-' + index" class="dd-opt" role="option"
              :class="{ active: active === index }" :aria-selected="item.value === value"
-             :aria-disabled="item.disabled ? 'true' : undefined" :title="item.title || undefined"
+             :aria-disabled="item.disabled ? 'true' : undefined" :data-tooltip="item.title || undefined"
              @mousemove="active !== index && (active = index)" @click.stop="choose(index)">
           <span class="dd-check">{{ item.value === value ? '✓' : '' }}</span>
           <span class="dd-main">
@@ -138,7 +142,7 @@ onBeforeUnmount(() => {
           </span>
           <span v-for="b in item.badges || []" :key="b.text" class="dd-badge" :class="{ warn: b.warn }">{{ b.text }}</span>
           <template v-for="act in (cfg?.rowActions?.(item) ?? [cfg?.rowAction?.(item)])" :key="act?.label">
-            <button v-if="act" class="mini dd-row-act" :class="act.cls" :title="act.title" :disabled="act.disabled"
+            <button v-if="act" class="mini dd-row-act" :class="act.cls" :data-tooltip="act.title" :disabled="act.disabled"
                     @click.stop="act.onClick()" @keydown.enter.stop>{{ act.label }}</button>
           </template>
         </div>
@@ -150,8 +154,9 @@ onBeforeUnmount(() => {
     <div v-if="cfg?.footer" class="dd-foot">
       <template v-for="(part, i) in cfg.footer()" :key="i">
         <span v-if="typeof part === 'string'">{{ part }}</span>
-        <button v-else class="mini" :disabled="part.disabled" :title="part.title" @click.stop="part.onClick()">{{ part.label }}</button>
+        <button v-else class="mini" :disabled="part.disabled" :data-tooltip="part.title" @click.stop="part.onClick()">{{ part.label }}</button>
       </template>
     </div>
   </div>
+  </Teleport>
 </template>

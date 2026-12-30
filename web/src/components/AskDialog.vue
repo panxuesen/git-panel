@@ -1,35 +1,33 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
+import UiModal from './UiModal.vue'
 import { askState } from '../ui/ask'
 
-const dialog = ref<HTMLDialogElement>()
+const dialog = ref<InstanceType<typeof UiModal>>()
 const cancelButton = ref<HTMLButtonElement>()
 const inputs = ref<HTMLInputElement[]>([])
 
 watch(() => askState.seq, async () => {
   if (!askState.open) return
   const d = dialog.value!
-  if (d.open) d.close('cancel')
-  d.returnValue = 'cancel'
   d.showModal()
   await nextTick()
   ;(inputs.value[0] || cancelButton.value)?.focus()
 })
 watch(() => askState.open, open => { if (!open && dialog.value?.open) dialog.value.close() })
 
-function onClose() { askState.resolve?.(dialog.value!.returnValue === 'ok') }
-// Enter would submit the form through its first button (取消), so treat it as 确定.
+function onClose(value: string) { askState.resolve?.(value === 'ok') }
+// Keep IME composition separate from confirming the form.
 function onEnter(e: KeyboardEvent) {
   if (e.isComposing) return
   e.preventDefault()
   dialog.value!.close('ok')
 }
-function onBackdrop(e: MouseEvent) { if (e.target === dialog.value) dialog.value!.close('cancel') }
 </script>
 
 <template>
-  <dialog id="ask" ref="dialog" aria-labelledby="ask-title" @close="onClose" @click="onBackdrop">
-    <form method="dialog">
+  <UiModal id="ask" ref="dialog" aria-labelledby="ask-title" close-on-backdrop @close="onClose">
+    <form @submit.prevent="dialog?.close('ok')">
       <div id="ask-title" class="ask-title">{{ askState.title }}</div>
       <div v-if="askState.body" class="ask-body">{{ askState.body }}</div>
       <div v-if="askState.fields.length" class="ask-fields">
@@ -46,9 +44,9 @@ function onBackdrop(e: MouseEvent) { if (e.target === dialog.value) dialog.value
         </label>
       </div>
       <div class="ask-actions">
-        <button ref="cancelButton" type="submit" value="cancel" formnovalidate>取消</button>
+        <button ref="cancelButton" type="button" @click="dialog?.close('cancel')">取消</button>
         <button type="submit" value="ok" class="primary">{{ askState.okText }}</button>
       </div>
     </form>
-  </dialog>
+  </UiModal>
 </template>

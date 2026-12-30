@@ -21,7 +21,7 @@ h1{font-size:20px;margin:0;font-weight:650}p{margin:2px 0 0;color:#a7bab7;font-s
 .steps strong,.steps small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.steps strong{font-size:12px}.steps small{font-size:11px;color:#8a9e9a;margin:1px 0 5px}
 .step-progress{display:block;height:3px;border-radius:2px;background:#29383d;overflow:hidden}
 .logs{border:1px solid #3e5159;border-radius:7px;background:#121c20}
-.log-header{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;color:#a7bab7;font-size:12px;cursor:pointer;list-style:none}.log-header::-webkit-details-marker{display:none}.log-header::before{content:'›';margin-right:6px}.logs[open] .log-header::before{transform:rotate(90deg)}.log-header span{flex:1}
+.log-header{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;color:#a7bab7;font-size:12px}.log-header #toggle-log{flex:1;display:flex;align-items:center;gap:6px;text-align:left;border:0;background:transparent;padding:2px;color:inherit}.log-header #toggle-log::before{content:"›";transition:transform .12s}.log-header #toggle-log[aria-expanded="true"]::before{transform:rotate(90deg)}
 pre{margin:0;padding:12px;border-top:1px solid #28343a;height:clamp(120px,25vh,240px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b8c9c6}
 button{font:inherit;font-size:12px;border:1px solid #52666f;background:linear-gradient(180deg,#304149,#26353b);color:#f0f6f5;cursor:pointer;border-radius:6px;padding:5px 10px}
 button:hover{background:#29383d}button:focus-visible{outline:2px solid #7fd1b5}

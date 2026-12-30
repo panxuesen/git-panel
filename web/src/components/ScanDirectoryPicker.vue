@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiModal from './UiModal.vue'
 import { computed, ref } from 'vue'
 import { app, call } from '../store'
 
@@ -11,7 +12,7 @@ interface DirectoryListing {
 }
 
 const emit = defineEmits<{ save: [roots: string[]] }>()
-const dialog = ref<HTMLDialogElement>()
+const dialog = ref<InstanceType<typeof UiModal>>()
 const listing = ref<DirectoryListing>()
 const selected = ref<string[]>([])
 const loading = ref(false)
@@ -63,7 +64,7 @@ defineExpose({ show })
 </script>
 
 <template>
-  <dialog ref="dialog" class="scan-dialog" aria-labelledby="scan-title" @close="close">
+  <UiModal ref="dialog" class="scan-dialog" aria-labelledby="scan-title" @close="close">
     <div id="scan-title" class="ask-title">设置扫描范围</div>
     <div class="ask-body">勾选多个目录，保存后扫描其中的 Git 仓库。</div>
     <div v-if="loading" class="scan-status" role="status" aria-live="polite">
@@ -72,11 +73,11 @@ defineExpose({ show })
     </div>
     <div class="scan-locations">
       <button v-for="location in listing?.locations" :key="location.path" class="mini"
-              :title="location.path" @click="browse(location.path)">{{ location.name }}</button>
+              :data-tooltip="location.path" @click="browse(location.path)">{{ location.name }}</button>
     </div>
     <div class="scan-path">
       <button class="mini" :disabled="!listing?.parent" @click="browse(listing?.parent || undefined)">↑ 上一级</button>
-      <span :title="listing?.path">{{ listing?.path }}</span>
+      <span :data-tooltip="listing?.path">{{ listing?.path }}</span>
       <button class="mini" :disabled="!listing" @click="listing && toggle(listing.path)">
         {{ listing && selected.includes(listing.path) ? '取消选择' : '选择当前目录' }}
       </button>
@@ -91,7 +92,7 @@ defineExpose({ show })
         <div v-for="folder in directories" :key="folder.path" class="scan-folder">
           <input type="checkbox" :checked="selected.includes(folder.path)" :aria-label="'选择 ' + folder.name"
                  @change="toggle(folder.path)">
-          <button :title="folder.path" @click="browse(folder.path)">{{ folder.name }} <span aria-hidden="true">›</span></button>
+          <button :data-tooltip="folder.path" @click="browse(folder.path)">{{ folder.name }} <span aria-hidden="true">›</span></button>
         </div>
         <div v-if="!directories.length" class="scan-empty">没有子目录</div>
       </template>
@@ -102,7 +103,7 @@ defineExpose({ show })
     </div>
     <div class="scan-selected">
       <div v-for="path in selected" :key="path" class="scan-selected-item">
-        <span :title="path">{{ path }}</span>
+        <span :data-tooltip="path">{{ path }}</span>
         <button class="mini" :aria-label="'移除 ' + path" @click="toggle(path)">移除</button>
       </div>
       <div v-if="!selected.length" class="scan-empty">未选择目录，将不扫描任何仓库</div>
@@ -111,12 +112,10 @@ defineExpose({ show })
       <button @click="dialog?.close()">取消</button>
       <button class="primary" @click="save">保存并扫描</button>
     </div>
-  </dialog>
+  </UiModal>
 </template>
 
 <style scoped>
-.scan-dialog{border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,var(--panel-3),var(--panel-2));color:var(--text);padding:15px 17px 13px;width:min(580px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04)}
-.scan-dialog::backdrop{background:rgba(3,7,12,.68);backdrop-filter:blur(4px)}
 .scan-status{display:flex;align-items:center;gap:7px;padding:7px 9px;margin-top:7px;border-radius:6px;background:var(--hover);color:var(--accent);font-size:11.5px;overflow-wrap:anywhere}
 .scan-spinner{display:inline-block;flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gp-spin .7s linear infinite}
 .scan-initial-loading{height:100%;display:flex;align-items:center;justify-content:center;gap:9px;color:var(--muted)}

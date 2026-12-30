@@ -183,7 +183,7 @@ async function hotCheck() {
   if (!hotVersion) { hotVersion = v; return }
   if (v.pending) { if (app.notice.text !== SYNTAX_WARN + v.pending) notice(SYNTAX_WARN + v.pending) }
   else if (app.notice.text.startsWith(SYNTAX_WARN)) notice('')
-  if (v.page !== hotVersion.page) hotReloadNow('页面已更新')
+  if (v.page !== '0' && v.page !== hotVersion.page) hotReloadNow('页面已更新')
   else if (v.boot !== hotVersion.boot) hotReloadNow('服务已重启')
 }
 
